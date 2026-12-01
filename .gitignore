@@ -1,0 +1,10 @@
+LauncherApp/bin/
+LauncherApp/obj/
+dist/
+data/progress.json
+data/questions.json
+AndroidApp/.gradle/
+AndroidApp/build/
+AndroidApp/app/build/
+AndroidApp/local.properties
+AndroidApp/app/src/main/assets/

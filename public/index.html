@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="pl" data-theme="dark" data-font="normal">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Instruktor Kat. B — Baza Pytań PoRD (PC)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="authScreen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="brand-badge">B</div>
+        <div>
+          <h1 class="auth-title">Instruktor Kat. B</h1>
+          <p class="auth-sub">Zaloguj się, aby uzyskać dostęp do bazy pytań</p>
+        </div>
+      </div>
+
+      <form id="loginForm" class="auth-form" autocomplete="on">
+        <label class="auth-field">
+          <span>Login</span>
+          <input id="loginInput" class="auth-input" type="text" name="username" autocomplete="username" placeholder="np. janek123" required />
+        </label>
+        <label class="auth-field">
+          <span>Hasło</span>
+          <input id="passwordInput" class="auth-input" type="password" name="password" autocomplete="current-password" placeholder="Wpisz hasło" required />
+        </label>
+        <div id="authError" class="auth-error hidden" role="alert"></div>
+        <button id="loginSubmitBtn" type="submit" class="btn btn-primary auth-submit">Zaloguj się</button>
+      </form>
+
+      <p class="auth-footer">Dostęp wyłącznie dla użytkowników z kontem przypisanym przez administratora.</p>
+    </div>
+  </div>
+
+  <div id="app" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand" id="brandHome" role="button" tabindex="0" title="Wróć do menu głównego">
+        <div class="brand-badge">B</div>
+        <div>
+          <div class="brand-title">Instruktor Kat. B</div>
+          <div class="brand-sub">Baza Pytań PoRD • 825 pytań (stan prawny 2026)</div>
+        </div>
+      </div>
+
+      <nav class="topnav" aria-label="Nawigacja główna">
+        <button class="nav-btn active" data-view="home">Menu główne</button>
+        <button class="nav-btn" data-view="study">Tryb nauki</button>
+        <button class="nav-btn" data-view="exam">Egzamin państwowy</button>
+        <button class="nav-btn" data-view="browse">Katalog i wyszukiwarka</button>
+      </nav>
+
+      <div class="topbar-controls" aria-label="Ustawienia czytelności">
+        <div class="segmented" role="group" aria-label="Rozmiar tekstu">
+          <button class="seg-btn active" data-font-size="normal" title="Normalny rozmiar tekstu">A</button>
+          <button class="seg-btn" data-font-size="large" title="Duży rozmiar tekstu">A+</button>
+          <button class="seg-btn" data-font-size="xlarge" title="Bardzo duży rozmiar tekstu">A++</button>
+        </div>
+        <button id="themeToggleBtn" class="btn btn-secondary btn-sm theme-btn" title="Przełącz motyw jasny / ciemny">
+          ☀️ Jasny
+        </button>
+        <span id="userBadge" class="user-pill hidden"></span>
+        <button id="logoutBtn" class="btn btn-secondary btn-sm hidden" title="Wyloguj się">Wyloguj</button>
+      </div>
+    </header>
+
+    <main id="mainContent" class="main-content">
+      <div class="loading-box">Ładowanie bazy 825 pytań...</div>
+    </main>
+  </div>
+
+  <!-- Modal powiększenia grafiki -->
+  <div id="imageModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <span id="modalTitle" class="modal-title">Ilustracja do pytania</span>
+        <div class="modal-actions">
+          <button id="modalZoomBtn" class="btn btn-secondary btn-sm">Powiększ 2.5×</button>
+          <button id="modalCloseBtn" class="btn btn-secondary btn-sm">Zamknij (Esc)</button>
+        </div>
+      </div>
+      <div class="modal-body" id="modalBody">
+        <img id="modalImg" src="" alt="Powiększona ilustracja" />
+      </div>
+    </div>
+  </div>
+
+  <script src="/config.js"></script>
+  <script src="/supabase-client.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

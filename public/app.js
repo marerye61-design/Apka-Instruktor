@@ -1,0 +1,1376 @@
+const state = {
+  questions: [],
+  byId: new Map(),
+  categories: [],
+  categoryFilter: '',
+  progress: {
+    answered: {}, // { [id]: { selected: ['A'], correct: true } }
+    lastQuestionId: 1,
+    examHistory: []
+  },
+  view: 'home', // 'home' | 'study' | 'exam' | 'browse'
+  study: {
+    filter: 'ALL', // 'ALL' | 'UNSEEN' | 'MISTAKES' | 'WITH_IMAGES' | 'CATEGORY'
+    category: null,
+    pool: [],
+    index: 0,
+    selected: new Set(),
+    checked: false
+  },
+  exam: {
+    active: false,
+    finished: false,
+    isArchive: false,
+    archiveDate: null,
+    archiveDurationSec: null,
+    slots: [], // { question, points, selected: Set, checked: bool }
+    index: 0,
+    secondsLeft: 30 * 60,
+    timerId: null,
+    filterMistakesOnly: false
+  },
+  browse: {
+    query: '',
+    category: 'ALL',
+    onlyImages: false,
+    limit: 60
+  }
+};
+
+const mainEl = document.getElementById('mainContent');
+const authScreenEl = document.getElementById('authScreen');
+const appShellEl = document.getElementById('app');
+const loginFormEl = document.getElementById('loginForm');
+const loginInputEl = document.getElementById('loginInput');
+const passwordInputEl = document.getElementById('passwordInput');
+const authErrorEl = document.getElementById('authError');
+const loginSubmitBtnEl = document.getElementById('loginSubmitBtn');
+const userBadgeEl = document.getElementById('userBadge');
+const logoutBtnEl = document.getElementById('logoutBtn');
+
+let globalEventsBound = false;
+let saveProgressTimer = null;
+
+/* ===== Theme & Font Size Preferences ===== */
+function applyAppearance(theme, fontSize) {
+  const t = theme === 'light' ? 'light' : 'dark';
+  const f = ['normal', 'large', 'xlarge'].includes(fontSize) ? fontSize : 'normal';
+  document.documentElement.setAttribute('data-theme', t);
+  document.documentElement.setAttribute('data-font', f);
+
+  const themeBtn = document.getElementById('themeToggleBtn');
+  if (themeBtn) {
+    themeBtn.textContent = t === 'dark' ? '☀️ Jasny' : '🌙 Ciemny';
+  }
+  document.querySelectorAll('.seg-btn[data-font-size]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.fontSize === f);
+  });
+
+  try {
+    localStorage.setItem('apka_theme', t);
+    localStorage.setItem('apka_font', f);
+  } catch {}
+}
+
+function initAppearance() {
+  let savedTheme = 'dark';
+  let savedFont = 'normal';
+  try {
+    savedTheme = localStorage.getItem('apka_theme') || 'dark';
+    savedFont = localStorage.getItem('apka_font') || 'normal';
+  } catch {}
+  applyAppearance(savedTheme, savedFont);
+
+  const themeBtn = document.getElementById('themeToggleBtn');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      const f = document.documentElement.getAttribute('data-font') || 'normal';
+      applyAppearance(cur === 'dark' ? 'light' : 'dark', f);
+    });
+  }
+
+  document.querySelectorAll('.seg-btn[data-font-size]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      applyAppearance(cur, btn.dataset.fontSize);
+    });
+  });
+}
+
+function showAuthScreen(errorMessage) {
+  if (appShellEl) appShellEl.classList.add('hidden');
+  if (authScreenEl) authScreenEl.classList.remove('hidden');
+  if (userBadgeEl) {
+    userBadgeEl.textContent = '';
+    userBadgeEl.classList.add('hidden');
+  }
+  if (logoutBtnEl) logoutBtnEl.classList.add('hidden');
+
+  if (authErrorEl) {
+    if (errorMessage) {
+      authErrorEl.textContent = errorMessage;
+      authErrorEl.classList.remove('hidden');
+    } else {
+      authErrorEl.textContent = '';
+      authErrorEl.classList.add('hidden');
+    }
+  }
+  if (loginInputEl) loginInputEl.focus();
+}
+
+function showAppShell(loginName) {
+  if (authScreenEl) authScreenEl.classList.add('hidden');
+  if (appShellEl) appShellEl.classList.remove('hidden');
+  if (userBadgeEl) {
+    userBadgeEl.textContent = loginName || 'Użytkownik';
+    userBadgeEl.classList.remove('hidden');
+  }
+  if (logoutBtnEl) logoutBtnEl.classList.remove('hidden');
+}
+
+async function handleLogout(errorMessage) {
+  if (state.exam.timerId) {
+    clearInterval(state.exam.timerId);
+    state.exam.timerId = null;
+  }
+  if (saveProgressTimer) {
+    clearTimeout(saveProgressTimer);
+    saveProgressTimer = null;
+  }
+
+  await window.apkaAuth.signOut();
+
+  state.questions = [];
+  state.byId = new Map();
+  state.categories = [];
+  state.progress = { answered: {}, lastQuestionId: 1, examHistory: [] };
+  state.view = 'home';
+  state.study.pool = [];
+  state.exam.active = false;
+  state.exam.finished = false;
+  state.exam.slots = [];
+
+  if (passwordInputEl) passwordInputEl.value = '';
+  showAuthScreen(errorMessage);
+}
+
+async function loadAuthenticatedApp() {
+  const session = window.apkaAuth.getSession();
+  const fallbackLogin = (session?.user?.email || '').split('@')[0] || 'Użytkownik';
+  showAppShell(fallbackLogin);
+  mainEl.innerHTML = '<div class="loading-box">Weryfikacja dostępu i ładowanie bazy pytań...</div>';
+
+  try {
+    const profile = await window.apkaAuth.fetchProfile();
+    const expired = profile?.expires_at && new Date(profile.expires_at) <= new Date();
+    if (!profile || !profile.is_active || expired) {
+      await handleLogout('Twoje konto jest nieaktywne lub dostęp wygasł. Skontaktuj się z administratorem.');
+      return;
+    }
+
+    showAppShell(profile.login || fallbackLogin);
+
+    const [questionsData, loadedProgress] = await Promise.all([
+      window.apkaAuth.fetchQuestions(),
+      window.apkaAuth.fetchProgress()
+    ]);
+
+    state.questions = Array.isArray(questionsData) ? questionsData : [];
+    state.byId = new Map(state.questions.map(q => [q.id, q]));
+
+    const catMap = new Map();
+    for (const q of state.questions) {
+      const c = q.category || 'Inne';
+      catMap.set(c, (catMap.get(c) || 0) + 1);
+    }
+    state.categories = Array.from(catMap.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+
+    if (loadedProgress && typeof loadedProgress === 'object') {
+      const validAnswered = {};
+      for (const [idStr, val] of Object.entries(loadedProgress.answered || {})) {
+        if (state.byId.has(Number(idStr))) validAnswered[idStr] = val;
+      }
+      const lastId = state.byId.has(loadedProgress.lastQuestionId) ? loadedProgress.lastQuestionId : 1;
+      state.progress = {
+        answered: validAnswered,
+        lastQuestionId: lastId,
+        examHistory: Array.isArray(loadedProgress.examHistory) ? loadedProgress.examHistory : []
+      };
+    }
+  } catch (err) {
+    mainEl.innerHTML = `<div class="card"><h3>Błąd ładowania danych</h3><p>${escapeHtml(err.message)}</p></div>`;
+    return;
+  }
+
+  bindGlobalEvents();
+  setView('home');
+}
+
+async function init() {
+  initAppearance();
+
+  if (logoutBtnEl) {
+    logoutBtnEl.addEventListener('click', () => handleLogout());
+  }
+
+  if (loginFormEl) {
+    loginFormEl.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!window.apkaAuth.isConfigured()) {
+        showAuthScreen('Aplikacja nie jest jeszcze skonfigurowana. Uzupełnij SUPABASE_URL i SUPABASE_ANON_KEY w pliku public/config.js zgodnie z supabase/SETUP_SUPABASE.md.');
+        return;
+      }
+      const login = loginInputEl ? loginInputEl.value : '';
+      const password = passwordInputEl ? passwordInputEl.value : '';
+
+      if (authErrorEl) authErrorEl.classList.add('hidden');
+      if (loginSubmitBtnEl) {
+        loginSubmitBtnEl.disabled = true;
+        loginSubmitBtnEl.textContent = 'Logowanie...';
+      }
+
+      try {
+        await window.apkaAuth.signIn(login, password);
+        await loadAuthenticatedApp();
+      } catch (err) {
+        showAuthScreen(err.message || 'Nie udało się zalogować.');
+      } finally {
+        if (loginSubmitBtnEl) {
+          loginSubmitBtnEl.disabled = false;
+          loginSubmitBtnEl.textContent = 'Zaloguj się';
+        }
+      }
+    });
+  }
+
+  if (!window.apkaAuth.isConfigured()) {
+    showAuthScreen('Aplikacja nie jest jeszcze skonfigurowana. Uzupełnij SUPABASE_URL i SUPABASE_ANON_KEY w pliku public/config.js zgodnie z supabase/SETUP_SUPABASE.md.');
+    return;
+  }
+
+  const session = await window.apkaAuth.ensureValidSession();
+  if (session) {
+    await loadAuthenticatedApp();
+  } else {
+    showAuthScreen();
+  }
+}
+
+function saveProgress() {
+  if (saveProgressTimer) clearTimeout(saveProgressTimer);
+  saveProgressTimer = setTimeout(() => {
+    window.apkaAuth.saveProgress(state.progress).catch(() => {});
+  }, 350);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function setsEqual(a, b) {
+  if (a.size !== b.size) return false;
+  for (const x of a) if (!b.has(x)) return false;
+  return true;
+}
+
+function evaluateAnswer(q, selectedSet) {
+  const correctSet = new Set(q.correctAnswers || []);
+  const exactMatch = setsEqual(selectedSet, correctSet);
+  if (exactMatch) {
+    return { status: 'correct', isCorrect: true, isLegacyCorrect: false };
+  }
+  if (q.legacyQuestion && selectedSet.size > 0) {
+    return { status: 'legacy-correct', isCorrect: true, isLegacyCorrect: true };
+  }
+  return { status: 'wrong', isCorrect: false, isLegacyCorrect: false };
+}
+
+function setView(view) {
+  state.view = view;
+  document.querySelectorAll('.nav-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === view);
+  });
+  render();
+}
+
+function bindGlobalEvents() {
+  if (globalEventsBound) return;
+  globalEventsBound = true;
+  document.getElementById('brandHome').addEventListener('click', () => setView('home'));
+  document.querySelectorAll('.nav-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const v = btn.dataset.view;
+      if (v === 'study' && state.study.pool.length === 0) {
+        startStudy('ALL', null, state.progress.lastQuestionId);
+        return;
+      }
+      setView(v);
+    });
+  });
+
+  // Modal events
+  const modal = document.getElementById('imageModal');
+  const modalImg = document.getElementById('modalImg');
+  const zoomBtn = document.getElementById('modalZoomBtn');
+  const closeModal = () => {
+    modal.classList.add('hidden');
+    modalImg.classList.remove('zoomed');
+    zoomBtn.textContent = 'Powiększ 2.5×';
+  };
+  document.getElementById('modalBackdrop').addEventListener('click', closeModal);
+  document.getElementById('modalCloseBtn').addEventListener('click', closeModal);
+  zoomBtn.addEventListener('click', () => {
+    const z = modalImg.classList.toggle('zoomed');
+    zoomBtn.textContent = z ? 'Resetuj zoom' : 'Powiększ 2.5×';
+  });
+  modalImg.addEventListener('click', () => zoomBtn.click());
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', e => {
+    if (!modal.classList.contains('hidden')) {
+      if (e.key === 'Escape') closeModal();
+      return;
+    }
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+
+    if (state.view === 'study') {
+      if (e.key === '1' || e.key.toLowerCase() === 'a') toggleStudyOption('A');
+      else if (e.key === '2' || e.key.toLowerCase() === 'b') toggleStudyOption('B');
+      else if (e.key === '3' || e.key.toLowerCase() === 'c') toggleStudyOption('C');
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!state.study.checked) checkStudyAnswer();
+        else moveStudy(1);
+      } else if (e.key === 'ArrowRight') moveStudy(1);
+      else if (e.key === 'ArrowLeft') moveStudy(-1);
+    } else if (state.view === 'exam' && state.exam.active && !state.exam.finished) {
+      if (e.key === '1' || e.key.toLowerCase() === 'a') toggleExamOption('A');
+      else if (e.key === '2' || e.key.toLowerCase() === 'b') toggleExamOption('B');
+      else if (e.key === '3' || e.key.toLowerCase() === 'c') toggleExamOption('C');
+      else if (e.key === 'ArrowRight') moveExam(1);
+      else if (e.key === 'ArrowLeft') moveExam(-1);
+    }
+  });
+}
+
+function openImageModal(imageFile, questionId) {
+  const modal = document.getElementById('imageModal');
+  const modalImg = document.getElementById('modalImg');
+  document.getElementById('modalTitle').textContent = `Ilustracja do pytania nr ${questionId}`;
+  modalImg.src = `/images/${imageFile}`;
+  modalImg.classList.remove('zoomed');
+  document.getElementById('modalZoomBtn').textContent = 'Powiększ 2.5×';
+  modal.classList.remove('hidden');
+}
+
+function getStats() {
+  const total = state.questions.length;
+  const entries = Object.entries(state.progress.answered);
+  const answeredCount = entries.length;
+  const correctCount = entries.filter(([, v]) => v.correct).length;
+  const mistakeCount = entries.filter(([, v]) => !v.correct).length;
+  const unseenCount = total - answeredCount;
+  const withImageCount = state.questions.filter(q => q.imageFile).length;
+  return { total, answeredCount, correctCount, mistakeCount, unseenCount, withImageCount };
+}
+
+function startStudy(filter, category = null, startQuestionId = null, shuffled = false) {
+  let pool = state.questions;
+  if (filter === 'UNSEEN') {
+    pool = state.questions.filter(q => !state.progress.answered[q.id]);
+  } else if (filter === 'MISTAKES') {
+    pool = state.questions.filter(q => state.progress.answered[q.id] && !state.progress.answered[q.id].correct);
+  } else if (filter === 'WITH_IMAGES') {
+    pool = state.questions.filter(q => Boolean(q.imageFile));
+  } else if (filter === 'CATEGORY' && category) {
+    pool = state.questions.filter(q => (q.category || 'Inne') === category);
+  }
+
+  if (shuffled) {
+    pool = shuffle(pool);
+  }
+
+  state.study.filter = filter;
+  state.study.category = category;
+  state.study.pool = pool;
+  let idx = 0;
+  if (startQuestionId != null) {
+    const found = pool.findIndex(q => q.id === startQuestionId);
+    if (found >= 0) idx = found;
+  }
+  state.study.index = idx;
+  state.study.selected = new Set();
+  state.study.checked = false;
+  setView('study');
+}
+
+function startRandomStudy(category = 'ALL', subFilter = 'ALL') {
+  let pool = state.questions;
+  if (category && category !== 'ALL') {
+    pool = pool.filter(q => (q.category || 'Inne') === category);
+  }
+  if (subFilter === 'UNSEEN') {
+    pool = pool.filter(q => !state.progress.answered[q.id]);
+  } else if (subFilter === 'MISTAKES') {
+    pool = pool.filter(q => state.progress.answered[q.id] && !state.progress.answered[q.id].correct);
+  } else if (subFilter === 'WITH_IMAGES') {
+    pool = pool.filter(q => Boolean(q.imageFile));
+  }
+
+  state.study.filter = category && category !== 'ALL' ? 'CATEGORY' : subFilter;
+  state.study.category = category && category !== 'ALL' ? category : null;
+  state.study.pool = shuffle(pool);
+  state.study.index = 0;
+  state.study.selected = new Set();
+  state.study.checked = false;
+  setView('study');
+}
+
+function pickRandomInStudy() {
+  const len = state.study.pool.length;
+  if (len === 0) return;
+  if (len === 1) {
+    state.study.selected = new Set();
+    state.study.checked = false;
+    render();
+    return;
+  }
+  let next = state.study.index;
+  while (next === state.study.index) {
+    next = Math.floor(Math.random() * len);
+  }
+  state.study.index = next;
+  state.study.selected = new Set();
+  state.study.checked = false;
+  const q = state.study.pool[next];
+  if (q) {
+    state.progress.lastQuestionId = q.id;
+    saveProgress();
+  }
+  render();
+}
+
+function toggleStudyOption(letter) {
+  if (state.study.checked || state.study.pool.length === 0) return;
+  if (state.study.selected.has(letter)) state.study.selected.delete(letter);
+  else state.study.selected.add(letter);
+  render();
+}
+
+function checkStudyAnswer() {
+  const q = state.study.pool[state.study.index];
+  if (!q || state.study.selected.size === 0) return;
+  const evalRes = evaluateAnswer(q, state.study.selected);
+  state.study.checked = true;
+  state.progress.answered[q.id] = {
+    selected: Array.from(state.study.selected),
+    correct: evalRes.isCorrect,
+    legacyCorrect: evalRes.isLegacyCorrect
+  };
+  state.progress.lastQuestionId = q.id;
+  saveProgress();
+  render();
+}
+
+function moveStudy(delta) {
+  const next = state.study.index + delta;
+  if (next < 0 || next >= state.study.pool.length) return;
+  state.study.index = next;
+  state.study.selected = new Set();
+  state.study.checked = false;
+  const q = state.study.pool[next];
+  if (q) {
+    state.progress.lastQuestionId = q.id;
+    saveProgress();
+  }
+  render();
+}
+
+function shuffle(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function startExam() {
+  if (state.exam.timerId) clearInterval(state.exam.timerId);
+  const picked = shuffle(state.questions).slice(0, 20);
+  // 7x 3 pkt, 6x 2 pkt, 7x 1 pkt = 40 pkt
+  const pointWeights = [
+    3, 3, 3, 3, 3, 3, 3,
+    2, 2, 2, 2, 2, 2,
+    1, 1, 1, 1, 1, 1, 1
+  ];
+  state.exam.slots = picked.map((q, i) => ({
+    question: q,
+    points: pointWeights[i],
+    selected: new Set()
+  }));
+  state.exam.index = 0;
+  state.exam.secondsLeft = 30 * 60;
+  state.exam.active = true;
+  state.exam.finished = false;
+  state.exam.isArchive = false;
+  state.exam.archiveDate = null;
+  state.exam.archiveDurationSec = null;
+  state.exam.filterMistakesOnly = false;
+
+  state.exam.timerId = setInterval(() => {
+    if (!state.exam.active || state.exam.finished) return;
+    state.exam.secondsLeft -= 1;
+    const timerEl = document.getElementById('examTimer');
+    if (timerEl) {
+      timerEl.textContent = formatTime(state.exam.secondsLeft);
+      timerEl.classList.toggle('low', state.exam.secondsLeft <= 300);
+    }
+    if (state.exam.secondsLeft <= 0) {
+      finishExam();
+    }
+  }, 1000);
+
+  setView('exam');
+}
+
+function toggleExamOption(letter) {
+  if (!state.exam.active || state.exam.finished) return;
+  const slot = state.exam.slots[state.exam.index];
+  if (!slot) return;
+  if (slot.selected.has(letter)) slot.selected.delete(letter);
+  else slot.selected.add(letter);
+  render();
+}
+
+function moveExam(delta) {
+  const next = state.exam.index + delta;
+  if (next < 0 || next >= state.exam.slots.length) return;
+  state.exam.index = next;
+  render();
+}
+
+function finishExam() {
+  if (state.exam.timerId) {
+    clearInterval(state.exam.timerId);
+    state.exam.timerId = null;
+  }
+  state.exam.finished = true;
+  let score = 0;
+  let correctQuestions = 0;
+  for (const slot of state.exam.slots) {
+    const evalRes = evaluateAnswer(slot.question, slot.selected);
+    slot.isCorrect = evalRes.isCorrect;
+    slot.isLegacyCorrect = evalRes.isLegacyCorrect;
+    if (evalRes.isCorrect) {
+      score += slot.points;
+      correctQuestions += 1;
+    }
+  }
+  const passed = score >= 34;
+  state.progress.examHistory.unshift({
+    id: Date.now(),
+    date: new Date().toLocaleString('pl-PL'),
+    score,
+    maxScore: 40,
+    correctQuestions,
+    passed,
+    durationSec: Math.max(0, 30 * 60 - state.exam.secondsLeft),
+    slots: state.exam.slots.map(s => ({
+      questionId: s.question.id,
+      points: s.points,
+      selected: Array.from(s.selected).sort(),
+      isCorrect: Boolean(s.isCorrect),
+      isLegacyCorrect: Boolean(s.isLegacyCorrect)
+    }))
+  });
+  state.progress.examHistory = state.progress.examHistory.slice(0, 50);
+  saveProgress();
+  render();
+}
+
+function openHistoryExam(historyIndex) {
+  const entry = state.progress.examHistory[historyIndex];
+  if (!entry || !Array.isArray(entry.slots) || entry.slots.length === 0) return;
+  if (state.exam.timerId) {
+    clearInterval(state.exam.timerId);
+    state.exam.timerId = null;
+  }
+  const reconstructed = entry.slots
+    .map(item => {
+      const q = state.byId.get(Number(item.questionId));
+      if (!q) return null;
+      const selSet = new Set(item.selected || []);
+      const evalRes = evaluateAnswer(q, selSet);
+      return {
+        question: q,
+        points: item.points,
+        selected: selSet,
+        isCorrect: item.isCorrect !== undefined ? Boolean(item.isCorrect) : evalRes.isCorrect,
+        isLegacyCorrect: item.isLegacyCorrect !== undefined ? Boolean(item.isLegacyCorrect) : evalRes.isLegacyCorrect
+      };
+    })
+    .filter(Boolean);
+
+  state.exam.slots = reconstructed;
+  state.exam.index = 0;
+  state.exam.active = true;
+  state.exam.finished = true;
+  state.exam.isArchive = true;
+  state.exam.archiveDate = entry.date || '';
+  state.exam.archiveDurationSec = entry.durationSec ?? null;
+  state.exam.filterMistakesOnly = false;
+  setView('exam');
+}
+
+function renderHistoryListHtml(list, maxItems = null) {
+  const items = maxItems ? list.slice(0, maxItems) : list;
+  return items.map((h, idx) => {
+    const hasSlots = Array.isArray(h.slots) && h.slots.length > 0;
+    const totalQ = hasSlots ? h.slots.length : 20;
+    const correctPart = typeof h.correctQuestions === 'number' ? ` • ${h.correctQuestions}/${totalQ} pyt.` : '';
+    const durPart = typeof h.durationSec === 'number' ? ` • czas ${formatTime(h.durationSec)}` : '';
+    return `
+      <div class="history-item ${hasSlots ? 'clickable' : ''}" ${hasSlots ? `data-history-idx="${idx}" title="Kliknij, aby zobaczyć swoje odpowiedzi"` : ''}>
+        <div class="history-meta">
+          <span class="muted-text">${escapeHtml(h.date)}${escapeHtml(durPart)}</span>
+        </div>
+        <div class="history-right">
+          <span>
+            <strong>${h.score} / ${h.maxScore} pkt</strong>${escapeHtml(correctPart)} •
+            <span class="${h.passed ? 'val-success' : 'val-danger'}" style="font-weight:700">${h.passed ? 'ZALICZONY' : 'NIEZALICZONY'}</span>
+          </span>
+          ${hasSlots
+            ? `<span class="history-action">Podgląd →</span>`
+            : `<span class="muted-text" style="font-size:12px">Brak zapisanych pytań</span>`}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function formatTime(totalSec) {
+  const s = Math.max(0, totalSec);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function renderExplanationHtml(q, includeOptionText = false) {
+  const correctSet = new Set(q.correctAnswers || []);
+  const hasReasons = Boolean(q.reasonA || q.reasonB || q.reasonC);
+  const items = ['A', 'B', 'C']
+    .map(letter => {
+      const reason = q['reason' + letter];
+      if (!reason) return '';
+      const isRight = correctSet.has(letter);
+      const label = includeOptionText && q['option' + letter]
+        ? `${letter} (${escapeHtml(q['option' + letter])})`
+        : letter;
+      return `
+        <div class="reason-item ${isRight ? 'reason-correct' : 'reason-wrong'}">
+          <strong>${label}:</strong> ${escapeHtml(reason)}
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="explanation-box">
+      <h4>Uzasadnienie prawne • ${escapeHtml(q.legalBasis || 'PoRD')}</h4>
+      ${items}
+      ${q.ruleComment ? `<div class="rule-comment"><strong>Komentarz przepisu:</strong> ${escapeHtml(q.ruleComment)}</div>` : ''}
+      ${!hasReasons && q.explanation ? `<div class="muted-text" style="margin-top:8px; white-space:pre-line">${escapeHtml(q.explanation)}</div>` : ''}
+    </div>
+  `;
+}
+
+function render() {
+  if (state.view === 'home') renderHome();
+  else if (state.view === 'study') renderStudy();
+  else if (state.view === 'exam') renderExam();
+  else if (state.view === 'browse') renderBrowse();
+}
+
+function renderCategoryGrid() {
+  const container = document.getElementById('categoryListWrap');
+  if (!container) return;
+  const q = state.categoryFilter.trim().toLowerCase();
+  const list = q
+    ? state.categories.filter(c => c.name.toLowerCase().includes(q))
+    : state.categories;
+
+  if (list.length === 0) {
+    container.innerHTML = `<div class="muted-text" style="padding:12px 0">Brak działów pasujących do „${escapeHtml(state.categoryFilter)}”.</div>`;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="category-list">
+      ${list.map(cat => {
+        const catQuestions = state.questions.filter(item => (item.category || 'Inne') === cat.name);
+        const done = catQuestions.filter(item => state.progress.answered[item.id]).length;
+        const pctCat = Math.round((done / cat.count) * 100);
+        return `
+          <div class="cat-item" data-cat="${escapeHtml(cat.name)}">
+            <div class="cat-top">
+              <span>${escapeHtml(cat.name)}</span>
+              <span class="cat-count">${done} / ${cat.count}</span>
+            </div>
+            <div class="progress-bar progress-bar-sm">
+              <div class="progress-fill" style="width:${pctCat}%"></div>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  container.querySelectorAll('.cat-item').forEach(el => {
+    el.addEventListener('click', () => startStudy('CATEGORY', el.dataset.cat));
+  });
+}
+
+function renderHome() {
+  const st = getStats();
+  const pct = st.total ? Math.round((st.answeredCount / st.total) * 100) : 0;
+
+  mainEl.innerHTML = `
+    <div class="grid-2">
+      <div class="card">
+        <h2>Twój postęp nauki</h2>
+        <div class="muted-text">Baza ${st.total} pytań na instruktora kat. B + wyjaśnienia PoRD/UoKP</div>
+        <div class="progress-bar" style="margin: 14px 0 8px">
+          <div class="progress-fill" style="width:${pct}%"></div>
+        </div>
+        <div class="muted-text">Ukończono: <strong>${st.answeredCount} / ${st.total}</strong> (${pct}%)</div>
+        <div class="stat-row">
+          <div class="stat-pill"><div class="val val-success">${st.correctCount}</div><div class="lbl">Poprawne</div></div>
+          <div class="stat-pill"><div class="val val-danger">${st.mistakeCount}</div><div class="lbl">Błędne</div></div>
+          <div class="stat-pill"><div class="val">${st.unseenCount}</div><div class="lbl">Nierozwiązane</div></div>
+        </div>
+        <div class="toolbar-group" style="margin-top:14px">
+          <button class="btn btn-primary" id="btnContinue">Kontynuuj od pytania nr ${state.progress.lastQuestionId}</button>
+          <button class="btn btn-secondary" id="btnResetProgress">Resetuj postępy</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Symulacja Egzaminu Państwowego (Kat. B)</h2>
+        <p class="muted-text" style="margin: 6px 0 14px">
+          Oficjalne zasady komisji: <strong>20 pytań</strong> wielokrotnego wyboru
+          (7×3 pkt, 6×2 pkt, 7×1 pkt). Czas: <strong>30 minut</strong>.
+          Próg zaliczenia: <strong>34 / 40 pkt</strong>.
+        </p>
+        <button class="btn btn-success" id="btnStartExam">Rozpocznij nowy egzamin (20 pytań)</button>
+        ${state.progress.examHistory.length > 0 ? `
+          <div style="margin-top:18px">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+              <div style="font-size:13.5px; font-weight:700">Ostatnie podejścia (kliknij, aby zobaczyć odpowiedzi):</div>
+              <button class="btn btn-secondary btn-sm" id="btnViewAllHistory">Wszystkie testy (${state.progress.examHistory.length}) →</button>
+            </div>
+            <div class="history-list">
+              ${renderHistoryListHtml(state.progress.examHistory, 5)}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    </div>
+
+    <div class="card section-gap">
+      <h3>Szybkie tryby powtórkowe</h3>
+      <div class="grid-4">
+        <button class="mode-card" data-filter="ALL">
+          <div class="mode-title">Wszystkie pytania (${st.total})</div>
+          <div class="mode-desc">Pełna baza pytań kat. B po kolei</div>
+        </button>
+        <button class="mode-card" data-filter="UNSEEN">
+          <div class="mode-title">Nierozwiązane (${st.unseenCount})</div>
+          <div class="mode-desc">Tylko pytania, których jeszcze nie robiłeś</div>
+        </button>
+        <button class="mode-card mode-mistakes" data-filter="MISTAKES">
+          <div class="mode-title">Błędne do poprawy (${st.mistakeCount})</div>
+          <div class="mode-desc">Powtórz pytania z błędnymi odpowiedziami</div>
+        </button>
+        <button class="mode-card" data-filter="WITH_IMAGES">
+          <div class="mode-title">Ze znakami / grafiką (${st.withImageCount})</div>
+          <div class="mode-desc">Pytania zawierające ilustracje i znaki</div>
+        </button>
+      </div>
+    </div>
+
+    <div class="card section-gap">
+      <h3>Losowanie pytań według kategorii</h3>
+      <p class="muted-text" style="margin: 0 0 12px">
+        Wybierz dział (lub całą bazę) oraz opcjonalny filtr, aby ćwiczyć w losowej kolejności.
+      </p>
+      <div class="toolbar-group">
+        <select id="randomCatSelect" style="flex:1; min-width:260px">
+          <option value="ALL">Wszystkie kategorie (${st.total} pytań)</option>
+          ${state.categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)} (${c.count})</option>`).join('')}
+        </select>
+        <select id="randomSubFilter">
+          <option value="ALL">Wszystkie z kategorii</option>
+          <option value="UNSEEN">Tylko nierozwiązane</option>
+          <option value="MISTAKES">Tylko błędne</option>
+          <option value="WITH_IMAGES">Tylko z grafiką</option>
+        </select>
+        <button class="btn btn-primary" id="btnRandomDraw">Losuj pytanie</button>
+      </div>
+    </div>
+
+    <div class="card section-gap">
+      <div class="cat-header-row">
+        <h3 style="margin:0">Ćwicz według działu (${state.categories.length} działów)</h3>
+        <input type="text" id="catFilterInput" value="${escapeHtml(state.categoryFilter)}" placeholder="Filtruj działy..." style="min-width:240px" />
+      </div>
+      <div id="categoryListWrap"></div>
+    </div>
+  `;
+
+  renderCategoryGrid();
+
+  document.getElementById('catFilterInput').addEventListener('input', e => {
+    state.categoryFilter = e.target.value;
+    renderCategoryGrid();
+  });
+
+  document.getElementById('btnContinue').addEventListener('click', () => {
+    startStudy('ALL', null, state.progress.lastQuestionId);
+  });
+
+  document.getElementById('btnResetProgress').addEventListener('click', () => {
+    if (confirm('Czy na pewno chcesz zresetować cały postęp nauki?')) {
+      state.progress = { answered: {}, lastQuestionId: 1, examHistory: state.progress.examHistory };
+      saveProgress();
+      render();
+    }
+  });
+
+  document.getElementById('btnStartExam').addEventListener('click', startExam);
+
+  const btnViewAllHistory = document.getElementById('btnViewAllHistory');
+  if (btnViewAllHistory) {
+    btnViewAllHistory.addEventListener('click', () => {
+      state.exam.active = false;
+      state.exam.finished = false;
+      state.exam.isArchive = false;
+      setView('exam');
+    });
+  }
+  mainEl.querySelectorAll('.history-item[data-history-idx]').forEach(el => {
+    el.addEventListener('click', () => openHistoryExam(Number(el.dataset.historyIdx)));
+  });
+
+  document.getElementById('btnRandomDraw').addEventListener('click', () => {
+    const cat = document.getElementById('randomCatSelect').value;
+    const sub = document.getElementById('randomSubFilter').value;
+    startRandomStudy(cat, sub);
+  });
+
+  mainEl.querySelectorAll('.mode-card').forEach(el => {
+    el.addEventListener('click', () => startStudy(el.dataset.filter));
+  });
+}
+
+function renderStudy() {
+  const pool = state.study.pool;
+  if (pool.length === 0) {
+    mainEl.innerHTML = `
+      <div class="card" style="text-align:center; padding:48px 24px">
+        <h3>Brak pytań spełniających wybrany filtr</h3>
+        <p class="muted-text" style="margin-bottom:18px">Wszystkie pytania w tej kategorii zostały już opanowane lub filtr jest pusty.</p>
+        <button class="btn btn-primary" id="btnBackHome">Wróć do menu głównego</button>
+      </div>
+    `;
+    document.getElementById('btnBackHome').addEventListener('click', () => setView('home'));
+    return;
+  }
+
+  const q = pool[state.study.index];
+  const correctSet = new Set(q.correctAnswers || []);
+  const evalRes = state.study.checked ? evaluateAnswer(q, state.study.selected) : null;
+  const sessionPct = Math.round(((state.study.index + 1) / pool.length) * 100);
+  const filterLabel = state.study.filter === 'CATEGORY'
+    ? state.study.category
+    : ({ ALL: 'Wszystkie pytania', UNSEEN: 'Nierozwiązane', MISTAKES: 'Błędne do poprawy', WITH_IMAGES: 'Z ilustracją / znakiem' }[state.study.filter] || 'Nauka');
+
+  mainEl.innerHTML = `
+    <div class="study-toolbar">
+      <div class="toolbar-group">
+        <button class="btn btn-secondary btn-sm" id="btnStudyHome">← Menu</button>
+        <span class="badge badge-primary">${escapeHtml(filterLabel)}</span>
+        <span class="badge">Pytanie ${state.study.index + 1} z ${pool.length}</span>
+        <span class="badge">Nr ${q.id}</span>
+      </div>
+      <div class="toolbar-group">
+        <form class="jump-form" id="jumpForm">
+          <input type="number" id="jumpInput" min="1" max="${state.questions.length}" placeholder="Nr (1–${state.questions.length})" style="width:135px" />
+          <button type="submit" class="btn btn-secondary btn-sm">Przejdź</button>
+        </form>
+        <button class="btn btn-primary btn-sm" id="btnStudyRandom" title="Wylosuj inne pytanie z bieżącej puli">Losuj</button>
+      </div>
+    </div>
+
+    <div class="progress-bar progress-bar-sm session-progress">
+      <div class="progress-fill" style="width:${sessionPct}%"></div>
+    </div>
+
+    <div class="card">
+      <div class="question-layout ${q.imageFile ? 'with-image' : ''}">
+        ${q.imageFile ? `
+          <div class="question-image-box" id="studyImgBox">
+            <img src="/images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
+            <div class="image-hint">🔍 Kliknij, aby powiększyć ilustrację</div>
+          </div>
+        ` : ''}
+        <div>
+          <div class="question-meta">
+            <span class="badge">Dział: ${escapeHtml(q.category)}</span>
+            ${state.study.checked && q.legalBasis ? `<span class="badge badge-primary">${escapeHtml(q.legalBasis)}</span>` : ''}
+          </div>
+          <div class="question-text">${escapeHtml(q.question)}</div>
+          <div class="shortcuts-hint">
+            <span>Zaznacz wszystkie poprawne odpowiedzi</span>
+            <span>•</span>
+            <span><kbd>A</kbd> <kbd>B</kbd> <kbd>C</kbd> lub <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> wybór</span>
+            <span><kbd>Enter</kbd> sprawdź / dalej</span>
+            <span><kbd>←</kbd> <kbd>→</kbd> nawigacja</span>
+          </div>
+
+          ${state.study.checked ? `
+            <div class="result-banner ${evalRes.status === 'legacy-correct' ? 'is-legacy-correct' : (evalRes.isCorrect ? 'is-correct' : 'is-wrong')}">
+              <span>${evalRes.status === 'legacy-correct'
+                ? '⚠ Odpowiedź uznana za poprawną, ALE...'
+                : (evalRes.isCorrect ? '✓ Odpowiedź w pełni prawidłowa!' : '✕ Odpowiedź błędna lub niepełna — sprawdź wyjaśnienie poniżej')}</span>
+              <span>${evalRes.status === 'legacy-correct' ? 'Klucz historyczny' : 'Poprawne'}: ${Array.from(correctSet).sort().join(', ')}</span>
+            </div>
+            ${evalRes.isLegacyCorrect ? `
+              <div class="legacy-alert-box">
+                <div class="legacy-alert-title">⚠ Odpowiedź poprawna, ALE — powód oznaczenia:</div>
+                <div>${escapeHtml(q.legacyQuestion.reason)}</div>
+              </div>
+            ` : ''}
+          ` : ''}
+
+          <div class="options-list">
+            ${['A', 'B', 'C'].map(letter => {
+              const text = q['option' + letter];
+              if (!text) return '';
+              const isSel = state.study.selected.has(letter);
+              const isRight = correctSet.has(letter);
+              let cls = isSel ? 'selected' : '';
+              let checkIcon = isSel ? '✓' : '';
+              let statusText = '';
+              if (state.study.checked) {
+                if (isRight && isSel) {
+                  cls = 'state-correct-selected';
+                  checkIcon = '✓';
+                  statusText = '✓ PRAWIDŁOWA (zaznaczona poprawnie)';
+                } else if (isRight && !isSel) {
+                  cls = 'state-correct-missed';
+                  checkIcon = '!';
+                  statusText = '! PRAWIDŁOWA (pominięta)';
+                } else if (!isRight && isSel && evalRes.isLegacyCorrect) {
+                  cls = 'state-legacy-selected';
+                  checkIcon = '⚠';
+                  statusText = '⚠ UZNANA ZA POPRAWNĄ, ALE (stary klucz bez aktualnych wariantów)';
+                } else if (!isRight && isSel) {
+                  cls = 'state-wrong-selected';
+                  checkIcon = '✕';
+                  statusText = '✕ NIEPRAWIDŁOWA (błędnie zaznaczona)';
+                } else {
+                  cls = 'state-wrong-rejected';
+                  checkIcon = '';
+                  statusText = 'Nieprawidłowa (słusznie odrzucona)';
+                }
+              }
+              return `
+                <button class="option-btn ${cls}" data-opt="${letter}" ${state.study.checked ? 'disabled' : ''}>
+                  <span class="option-check" aria-hidden="true">${checkIcon}</span>
+                  <span class="option-letter">${letter}</span>
+                  <div class="option-body">
+                    <div>${escapeHtml(text)}</div>
+                    ${statusText ? `<div class="option-status">${statusText}</div>` : ''}
+                  </div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="action-bar">
+            <button class="btn btn-secondary" id="btnPrev" ${state.study.index === 0 ? 'disabled' : ''}>← Poprzednie</button>
+            ${!state.study.checked
+              ? `<button class="btn btn-primary" id="btnCheck" ${state.study.selected.size === 0 ? 'disabled' : ''}>Sprawdź odpowiedź (${state.study.selected.size})</button>`
+              : `<button class="btn btn-success" id="btnNext" ${state.study.index >= pool.length - 1 ? 'disabled' : ''}>Następne pytanie →</button>`
+            }
+          </div>
+
+          ${state.study.checked ? renderExplanationHtml(q, false) : ''}
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btnStudyHome').addEventListener('click', () => setView('home'));
+  document.getElementById('btnStudyRandom').addEventListener('click', pickRandomInStudy);
+  if (q.imageFile) {
+    document.getElementById('studyImgBox').addEventListener('click', () => openImageModal(q.imageFile, q.id));
+  }
+  mainEl.querySelectorAll('.option-btn').forEach(btn => {
+    btn.addEventListener('click', () => toggleStudyOption(btn.dataset.opt));
+  });
+  document.getElementById('btnPrev').addEventListener('click', () => moveStudy(-1));
+  const btnCheck = document.getElementById('btnCheck');
+  if (btnCheck) btnCheck.addEventListener('click', checkStudyAnswer);
+  const btnNext = document.getElementById('btnNext');
+  if (btnNext) btnNext.addEventListener('click', () => moveStudy(1));
+
+  document.getElementById('jumpForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const val = parseInt(document.getElementById('jumpInput').value, 10);
+    if (!Number.isNaN(val)) {
+      const idxInPool = state.study.pool.findIndex(item => item.id === val);
+      if (idxInPool >= 0) {
+        state.study.index = idxInPool;
+        state.study.selected = new Set();
+        state.study.checked = false;
+        render();
+      } else if (state.byId.has(val)) {
+        startStudy('ALL', null, val);
+      }
+    }
+  });
+}
+
+function renderExam() {
+  if (!state.exam.active) {
+    mainEl.innerHTML = `
+      <div class="card" style="max-width:860px; margin:16px auto; text-align:center; padding:34px 28px">
+        <h2>Symulacja Egzaminu Państwowego (Kat. B)</h2>
+        <p class="muted-text" style="margin: 12px 0 22px">
+          Egzamin składa się z <strong>20 losowych pytań</strong> wielokrotnego wyboru:<br>
+          7 pytań za 3 pkt • 6 pytań za 2 pkt • 7 pytań za 1 pkt (łącznie 40 pkt).<br>
+          Czas trwania: <strong>30 minut</strong>. Próg zaliczenia: <strong>34 / 40 pkt</strong>.
+        </p>
+        <button class="btn btn-success" id="btnLaunchExam">Rozpocznij egzamin</button>
+      </div>
+
+      <div class="card" style="max-width:860px; margin:18px auto">
+        <h3 style="margin-bottom:6px">Historia testów (${state.progress.examHistory.length})</h3>
+        <p class="muted-text" style="margin:0 0 14px">
+          Kliknij zapisane podejście, aby otworzyć pełny arkusz pytań i sprawdzić, jakich odpowiedzi udzieliłeś.
+        </p>
+        ${state.progress.examHistory.length === 0
+          ? `<div class="muted-text" style="padding:14px 0">Nie masz jeszcze zapisanych egzaminów. Po ukończeniu testu tutaj pojawi się jego pełny arkusz z Twoimi odpowiedziami.</div>`
+          : `<div class="history-list history-list-full">${renderHistoryListHtml(state.progress.examHistory)}</div>`
+        }
+      </div>
+    `;
+    document.getElementById('btnLaunchExam').addEventListener('click', startExam);
+    mainEl.querySelectorAll('.history-item[data-history-idx]').forEach(el => {
+      el.addEventListener('click', () => openHistoryExam(Number(el.dataset.historyIdx)));
+    });
+    return;
+  }
+
+  if (state.exam.finished) {
+    const totalSlots = state.exam.slots.length;
+    const score = state.exam.slots.reduce((acc, s) => acc + (s.isCorrect ? s.points : 0), 0);
+    const passed = score >= 34;
+    const correctCnt = state.exam.slots.filter(s => s.isCorrect).length;
+    const shownSlots = state.exam.filterMistakesOnly
+      ? state.exam.slots.map((s, idx) => ({ s, idx })).filter(x => !x.s.isCorrect)
+      : state.exam.slots.map((s, idx) => ({ s, idx }));
+
+    mainEl.innerHTML = `
+      <div class="card" style="margin-bottom:20px; text-align:center">
+        ${state.exam.isArchive ? `
+          <div style="margin-bottom:10px">
+            <span class="badge badge-primary">
+              📜 TEST HISTORYCZNY • ${escapeHtml(state.exam.archiveDate || '')}${typeof state.exam.archiveDurationSec === 'number' ? ` • czas ${formatTime(state.exam.archiveDurationSec)}` : ''}
+            </span>
+          </div>
+        ` : ''}
+        <div class="badge ${passed ? 'badge-success' : 'badge-danger'}" style="font-size:15px; padding:8px 20px; margin-bottom:12px">
+          ${passed ? '✓ EGZAMIN ZALICZONY' : '✕ EGZAMIN NIEZALICZONY'}
+        </div>
+        <h2>Wynik: ${score} / 40 pkt (próg: 34 pkt)</h2>
+        <p class="muted-text" style="margin: 4px 0 18px">Poprawne odpowiedzi: <strong>${correctCnt} z ${totalSlots}</strong> pytań</p>
+        <div class="toolbar-group" style="justify-content:center">
+          ${state.exam.isArchive ? `<button class="btn btn-primary" id="btnBackToHistory">← Wróć do historii testów</button>` : ''}
+          <button class="btn btn-success" id="btnExamAgain">Nowy egzamin</button>
+          <button class="btn btn-secondary" id="btnToggleMistakes">${state.exam.filterMistakesOnly ? `Pokaż wszystkie (${totalSlots})` : `Pokaż tylko błędne (${totalSlots - correctCnt})`}</button>
+          <button class="btn btn-secondary" id="btnExamHome">Menu główne</button>
+        </div>
+      </div>
+
+      <h3 style="margin-bottom:14px">Szczegółowy arkusz odpowiedzi z wyjaśnieniami:</h3>
+      ${shownSlots.map(({ s, idx }) => {
+        const q = s.question;
+        const userAns = Array.from(s.selected).sort().join(', ') || 'Brak';
+        const keyAns = (q.correctAnswers || []).slice().sort().join(', ');
+        return `
+          <div class="card exam-result-card ${s.isLegacyCorrect ? 'is-legacy-correct' : (s.isCorrect ? 'is-correct' : 'is-wrong')}">
+            <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px">
+              <span class="badge ${s.isLegacyCorrect ? 'badge-warning' : (s.isCorrect ? 'badge-success' : 'badge-danger')}">
+                Pytanie ${idx + 1} z ${totalSlots} • ${s.points} pkt • ${s.isLegacyCorrect ? 'POPRAWNA, ALE...' : (s.isCorrect ? 'POPRAWNE' : 'BŁĘDNE')}
+              </span>
+              <span class="badge">Nr ${q.id} • ${escapeHtml(q.legalBasis || '')}</span>
+            </div>
+            <div class="exam-result-layout ${q.imageFile ? 'with-image' : ''}">
+              ${q.imageFile ? `
+                <div class="exam-result-image-box" data-img="${escapeHtml(q.imageFile)}" data-qid="${q.id}">
+                  <img src="/images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
+                  <div class="image-hint">🔍 Powiększ ilustrację</div>
+                </div>
+              ` : ''}
+              <div>
+                <div class="question-text" style="font-size:calc(17px * var(--font-scale)); margin:6px 0 10px">${escapeHtml(q.question)}</div>
+                <div style="margin-bottom:10px">
+                  Twoja odpowiedź: <strong>${escapeHtml(userAns)}</strong> &nbsp;|&nbsp;
+                  ${q.legacyQuestion
+                    ? `Klucz historyczny: <strong class="val-warning">${escapeHtml(keyAns)}</strong>`
+                    : `Klucz prawidłowy: <strong class="val-success">${escapeHtml(keyAns)}</strong>`}
+                </div>
+                ${s.isLegacyCorrect ? `
+                  <div class="legacy-alert-box">
+                    <div class="legacy-alert-title">⚠ Odpowiedź uznana za poprawną, ALE — powód oznaczenia:</div>
+                    <div>${escapeHtml(q.legacyQuestion.reason)}</div>
+                  </div>
+                ` : ''}
+                ${renderExplanationHtml(q, true)}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    `;
+
+    const btnBackToHistory = document.getElementById('btnBackToHistory');
+    if (btnBackToHistory) {
+      btnBackToHistory.addEventListener('click', () => {
+        state.exam.active = false;
+        state.exam.finished = false;
+        state.exam.isArchive = false;
+        render();
+      });
+    }
+    document.getElementById('btnExamAgain').addEventListener('click', startExam);
+    document.getElementById('btnExamHome').addEventListener('click', () => setView('home'));
+    document.getElementById('btnToggleMistakes').addEventListener('click', () => {
+      state.exam.filterMistakesOnly = !state.exam.filterMistakesOnly;
+      render();
+    });
+    mainEl.querySelectorAll('.exam-result-image-box').forEach(box => {
+      box.addEventListener('click', () => openImageModal(box.dataset.img, box.dataset.qid));
+    });
+    return;
+  }
+
+  const slot = state.exam.slots[state.exam.index];
+  const q = slot.question;
+  const answeredTotal = state.exam.slots.filter(s => s.selected.size > 0).length;
+
+  mainEl.innerHTML = `
+    <div class="study-toolbar">
+      <div class="toolbar-group">
+        <span class="badge badge-primary">EGZAMIN PAŃSTWOWY (KAT. B)</span>
+        <span class="badge">Pytanie ${state.exam.index + 1} / 20</span>
+        <span class="badge badge-warning">Wartość: ${slot.points} pkt</span>
+        <span class="badge">Udzielono odp.: ${answeredTotal} / 20</span>
+      </div>
+      <div class="toolbar-group">
+        <div id="examTimer" class="timer-pill ${state.exam.secondsLeft <= 300 ? 'low' : ''}">${formatTime(state.exam.secondsLeft)}</div>
+        <button class="btn btn-danger btn-sm" id="btnFinishExam">Zakończ i oceń test</button>
+      </div>
+    </div>
+
+    <div class="exam-palette">
+      ${state.exam.slots.map((s, i) => `
+        <button class="palette-slot ${i === state.exam.index ? 'current' : ''} ${s.selected.size > 0 ? 'answered' : ''}" data-slot="${i}">
+          <strong>${i + 1}</strong><br><span class="muted-text" style="font-size:11px">${s.points} pkt</span>
+        </button>
+      `).join('')}
+    </div>
+
+    <div class="card">
+      <div class="question-layout ${q.imageFile ? 'with-image' : ''}">
+        ${q.imageFile ? `
+          <div class="question-image-box" id="examImgBox">
+            <img src="/images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
+            <div class="image-hint">🔍 Kliknij, aby powiększyć ilustrację</div>
+          </div>
+        ` : ''}
+        <div>
+          <div class="question-text">${escapeHtml(q.question)}</div>
+          <div class="shortcuts-hint">
+            <span>Zaznacz wszystkie poprawne odpowiedzi</span>
+            <span>•</span>
+            <span><kbd>A</kbd> <kbd>B</kbd> <kbd>C</kbd> wybór</span>
+            <span><kbd>←</kbd> <kbd>→</kbd> zmiana pytania</span>
+          </div>
+          <div class="options-list">
+            ${['A', 'B', 'C'].map(letter => {
+              const text = q['option' + letter];
+              if (!text) return '';
+              const isSel = slot.selected.has(letter);
+              return `
+                <button class="option-btn ${isSel ? 'selected' : ''}" data-opt="${letter}">
+                  <span class="option-check" aria-hidden="true">${isSel ? '✓' : ''}</span>
+                  <span class="option-letter">${letter}</span>
+                  <div class="option-body">${escapeHtml(text)}</div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="action-bar">
+            <button class="btn btn-secondary" id="btnExamPrev" ${state.exam.index === 0 ? 'disabled' : ''}>← Poprzednie</button>
+            <button class="btn btn-primary" id="btnExamNext" ${state.exam.index === 19 ? 'disabled' : ''}>Następne →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  if (q.imageFile) {
+    document.getElementById('examImgBox').addEventListener('click', () => openImageModal(q.imageFile, q.id));
+  }
+  mainEl.querySelectorAll('.palette-slot').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.exam.index = parseInt(btn.dataset.slot, 10);
+      render();
+    });
+  });
+  mainEl.querySelectorAll('.option-btn').forEach(btn => {
+    btn.addEventListener('click', () => toggleExamOption(btn.dataset.opt));
+  });
+  document.getElementById('btnExamPrev').addEventListener('click', () => moveExam(-1));
+  document.getElementById('btnExamNext').addEventListener('click', () => moveExam(1));
+  document.getElementById('btnFinishExam').addEventListener('click', () => {
+    if (confirm('Czy na pewno chcesz zakończyć egzamin i wyświetlić wynik?')) {
+      finishExam();
+    }
+  });
+}
+
+function updateBrowseResults() {
+  const wrap = document.getElementById('browseResultsWrap');
+  const countEl = document.getElementById('browseCount');
+  if (!wrap) return;
+
+  const qLower = state.browse.query.trim().toLowerCase();
+  const filtered = state.questions.filter(q => {
+    if (state.browse.category !== 'ALL' && (q.category || 'Inne') !== state.browse.category) return false;
+    if (state.browse.onlyImages && !q.imageFile) return false;
+    if (!qLower) return true;
+    return String(q.id) === qLower ||
+      (q.question || '').toLowerCase().includes(qLower) ||
+      (q.legalBasis || '').toLowerCase().includes(qLower) ||
+      (q.optionA || '').toLowerCase().includes(qLower) ||
+      (q.optionB || '').toLowerCase().includes(qLower) ||
+      (q.optionC || '').toLowerCase().includes(qLower);
+  });
+
+  if (countEl) countEl.textContent = `(${filtered.length} wyników)`;
+  const shown = filtered.slice(0, state.browse.limit);
+
+  if (shown.length === 0) {
+    wrap.innerHTML = `<div class="muted-text" style="padding:20px 0; text-align:center">Brak pytań pasujących do podanych kryteriów.</div>`;
+    return;
+  }
+
+  wrap.innerHTML = `
+    <div id="browseResults">
+      ${shown.map(q => {
+        const st = state.progress.answered[q.id];
+        return `
+          <div class="browse-item" data-qid="${q.id}">
+            <div>
+              <div class="toolbar-group">
+                <span class="badge">Nr ${q.id}</span>
+                <span class="badge">${escapeHtml(q.category)}</span>
+                ${q.legalBasis ? `<span class="badge badge-primary">${escapeHtml(q.legalBasis)}</span>` : ''}
+                ${q.imageFile ? `<span class="badge badge-warning">Grafika</span>` : ''}
+                ${st ? `<span class="badge ${st.correct ? 'badge-success' : 'badge-danger'}">${st.correct ? 'Zaliczone' : 'Błędne'}</span>` : ''}
+              </div>
+              <div class="browse-q-text">${escapeHtml(q.question)}</div>
+            </div>
+            <button class="btn btn-primary btn-sm">Otwórz</button>
+          </div>
+        `;
+      }).join('')}
+    </div>
+    ${filtered.length > shown.length ? `
+      <div style="text-align:center; margin-top:16px">
+        <button class="btn btn-secondary" id="btnLoadMore">Pokaż więcej (${filtered.length - shown.length} pozostałych)</button>
+      </div>
+    ` : ''}
+  `;
+
+  const moreBtn = document.getElementById('btnLoadMore');
+  if (moreBtn) {
+    moreBtn.addEventListener('click', () => {
+      state.browse.limit += 80;
+      updateBrowseResults();
+    });
+  }
+
+  wrap.querySelectorAll('.browse-item').forEach(el => {
+    el.addEventListener('click', () => {
+      const qid = parseInt(el.dataset.qid, 10);
+      startStudy('ALL', null, qid);
+    });
+  });
+}
+
+function renderBrowse() {
+  mainEl.innerHTML = `
+    <div class="card">
+      <h2>Katalog i Wyszukiwarka Pytań <span id="browseCount" class="muted-text" style="font-weight:600"></span></h2>
+      <div class="browse-filters" style="margin-top:12px">
+        <input type="text" id="browseSearch" value="${escapeHtml(state.browse.query)}" placeholder="Szukaj po numerze pytania, słowie lub art. PoRD..." style="flex:1; min-width:260px" />
+        <select id="browseCat" style="max-width:360px">
+          <option value="ALL">Wszystkie działy (${state.questions.length})</option>
+          ${state.categories.map(c => `<option value="${escapeHtml(c.name)}" ${state.browse.category === c.name ? 'selected' : ''}>${escapeHtml(c.name)} (${c.count})</option>`).join('')}
+        </select>
+        <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-weight:600">
+          <input type="checkbox" id="browseImgOnly" ${state.browse.onlyImages ? 'checked' : ''} /> Tylko z grafiką
+        </label>
+      </div>
+      <div id="browseResultsWrap"></div>
+    </div>
+  `;
+
+  updateBrowseResults();
+
+  const searchInput = document.getElementById('browseSearch');
+  searchInput.focus();
+  searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
+  searchInput.addEventListener('input', e => {
+    state.browse.query = e.target.value;
+    state.browse.limit = 60;
+    updateBrowseResults();
+  });
+
+  document.getElementById('browseCat').addEventListener('change', e => {
+    state.browse.category = e.target.value;
+    state.browse.limit = 60;
+    updateBrowseResults();
+  });
+
+  document.getElementById('browseImgOnly').addEventListener('change', e => {
+    state.browse.onlyImages = e.target.checked;
+    state.browse.limit = 60;
+    updateBrowseResults();
+  });
+}
+
+init();

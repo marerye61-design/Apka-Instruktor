@@ -1,0 +1,323 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace ApkaInstruktor;
+
+internal static class Program
+{
+    private static readonly Assembly Asm = Assembly.GetExecutingAssembly();
+    private static readonly Dictionary<string, string> ResourceMap = BuildResourceMap();
+    private static readonly string AppDataDir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Apka-Instruktor");
+    private static readonly Version CurrentVersion = new(1, 0, 0);
+    private const string GithubLatestReleaseUrl =
+        "https://api.github.com/repos/marerye61-design/Apka-Instruktor/releases/latest";
+
+    [STAThread]
+    private static void Main()
+    {
+        Directory.CreateDirectory(AppDataDir);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
+        int port = FindAvailablePort(3847);
+        string baseUrl = $"http://127.0.0.1:{port}/";
+
+        using var cts = new CancellationTokenSource();
+        var listener = new HttpListener();
+        listener.Prefixes.Add(baseUrl);
+        listener.Start();
+
+        _ = Task.Run(() => ServeLoop(listener, cts.Token));
+
+        using var form = new MainForm(baseUrl);
+        form.FormClosed += (_, _) =>
+        {
+            cts.Cancel();
+            try { listener.Stop(); } catch { }
+        };
+        form.Load += (_, _) => _ = Task.Run(() => CheckForUpdatesAsync(form));
+
+        Application.Run(form);
+    }
+
+    private static async Task CheckForUpdatesAsync(Form form)
+    {
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Apka-Instruktor-Updater/1.0");
+            string json = await client.GetStringAsync(GithubLatestReleaseUrl);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            if (!root.TryGetProperty("tag_name", out var tagEl)) return;
+            string tag = (tagEl.GetString() ?? "").TrimStart('v', 'V');
+            if (!Version.TryParse(tag, out var remoteVersion) || remoteVersion <= CurrentVersion) return;
+
+            string? downloadUrl = null;
+            if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assetsEl.EnumerateArray())
+                {
+                    string name = asset.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
+                    if (name.Equals("Apka-Instruktor.exe", StringComparison.OrdinalIgnoreCase) &&
+                        asset.TryGetProperty("browser_download_url", out var u))
+                    {
+                        downloadUrl = u.GetString();
+                        break;
+                    }
+                }
+            }
+            if (string.IsNullOrWhiteSpace(downloadUrl)) return;
+
+            if (form.IsDisposed || !form.IsHandleCreated) return;
+            form.BeginInvoke(new Action(async () =>
+            {
+                var answer = MessageBox.Show(
+                    form,
+                    $"Dostępna jest nowa wersja aplikacji (v{remoteVersion}).\nCzy chcesz pobrać i zainstalować aktualizację teraz?",
+                    "Aktualizacja Apka-Instruktor",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Information);
+                if (answer == DialogResult.Yes)
+                {
+                    await DownloadAndApplyUpdateAsync(form, downloadUrl, remoteVersion);
+                }
+            }));
+        }
+        catch
+        {
+            // Offline or GitHub API unavailable — ignore silently on startup
+        }
+    }
+
+    private static async Task DownloadAndApplyUpdateAsync(Form form, string downloadUrl, Version remoteVersion)
+    {
+        string origTitle = form.Text;
+        try
+        {
+            form.Text = $"Pobieranie aktualizacji v{remoteVersion}...";
+            string tempExe = Path.Combine(Path.GetTempPath(), "Apka-Instruktor-update.exe");
+            using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) })
+            {
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Apka-Instruktor-Updater/1.0");
+                byte[] bytes = await client.GetByteArrayAsync(downloadUrl);
+                await File.WriteAllBytesAsync(tempExe, bytes);
+            }
+
+            string? currentExe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(currentExe)) return;
+
+            string cmdPath = Path.Combine(Path.GetTempPath(), "apka_update.cmd");
+            int pid = Environment.ProcessId;
+            string script = $@"@echo off
+:waitloop
+tasklist /FI ""PID eq {pid}"" 2>NUL | find ""{pid}"" >NUL
+if not errorlevel 1 (
+  timeout /t 1 /nobreak >NUL
+  goto waitloop
+)
+copy /y ""{tempExe}"" ""{currentExe}"" >NUL
+start """" ""{currentExe}""
+del /q ""{tempExe}"" >NUL 2>&1
+del /q ""%~f0"" >NUL 2>&1
+";
+            await File.WriteAllTextAsync(cmdPath, script, Encoding.ASCII);
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c \"{cmdPath}\"",
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+            Application.Exit();
+        }
+        catch (Exception ex)
+        {
+            form.Text = origTitle;
+            MessageBox.Show(form, $"Nie udało się zaktualizować aplikacji: {ex.Message}", "Błąd aktualizacji", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private sealed class MainForm : Form
+    {
+        private readonly WebView2 _webView;
+        private readonly string _url;
+
+        public MainForm(string url)
+        {
+            _url = url;
+            Text = "Apka-Instruktor — Baza Pytań PoRD (PC)";
+            Width = 1280;
+            Height = 860;
+            MinimumSize = new Size(920, 640);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.FromArgb(15, 23, 42);
+            Icon = LoadAppIcon();
+
+            _webView = new WebView2
+            {
+                Dock = DockStyle.Fill,
+                DefaultBackgroundColor = Color.FromArgb(15, 23, 42)
+            };
+            Controls.Add(_webView);
+
+            Load += async (_, _) => await InitWebViewAsync();
+        }
+
+        private async Task InitWebViewAsync()
+        {
+            string userDataFolder = Path.Combine(AppDataDir, "webview2_data");
+            Directory.CreateDirectory(userDataFolder);
+            var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+            await _webView.EnsureCoreWebView2Async(env);
+            _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            _webView.CoreWebView2.Settings.IsBuiltInErrorPageEnabled = true;
+            _webView.Source = new Uri(_url);
+        }
+    }
+
+    private static Icon LoadAppIcon()
+    {
+        try
+        {
+            using Stream? s = Asm.GetManifestResourceStream("ApkaInstruktor.app.ico");
+            if (s != null) return new Icon(s);
+        }
+        catch { }
+        return SystemIcons.Application;
+    }
+
+    private static Dictionary<string, string> BuildResourceMap()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        const string prefix = "ApkaInstruktor.";
+        foreach (string resName in Asm.GetManifestResourceNames())
+        {
+            if (resName.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                string key = resName.Substring(prefix.Length);
+                map[key] = resName;
+            }
+        }
+        return map;
+    }
+
+    private static int FindAvailablePort(int preferred)
+    {
+        try
+        {
+            var l = new TcpListener(IPAddress.Loopback, preferred);
+            l.Start();
+            l.Stop();
+            return preferred;
+        }
+        catch
+        {
+            var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            int port = ((IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            return port;
+        }
+    }
+
+    private static async Task ServeLoop(HttpListener listener, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            HttpListenerContext ctx;
+            try
+            {
+                ctx = await listener.GetContextAsync();
+            }
+            catch
+            {
+                break;
+            }
+            _ = Task.Run(() => HandleRequest(ctx), ct);
+        }
+    }
+
+    private static void HandleRequest(HttpListenerContext ctx)
+    {
+        var req = ctx.Request;
+        var res = ctx.Response;
+        try
+        {
+            string path = Uri.UnescapeDataString(req.Url?.AbsolutePath ?? "/");
+
+            string? resKey = null;
+            string mime = "application/octet-stream";
+
+            if (path.StartsWith("/images/", StringComparison.OrdinalIgnoreCase))
+            {
+                string file = path.Substring("/images/".Length).Replace('/', '.').Replace('\\', '.');
+                resKey = $"data.images.{file}";
+                mime = "image/jpeg";
+            }
+            else
+            {
+                string rel = path == "/" ? "index.html" : path.TrimStart('/');
+                resKey = $"public.{rel.Replace('/', '.').Replace('\\', '.')}";
+                mime = GetMimeType(rel);
+            }
+
+            if (resKey != null && ResourceMap.TryGetValue(resKey, out string? fullResName))
+            {
+                using Stream? s = Asm.GetManifestResourceStream(fullResName);
+                if (s != null)
+                {
+                    using var ms = new MemoryStream();
+                    s.CopyTo(ms);
+                    WriteBytes(res, 200, mime, ms.ToArray());
+                    return;
+                }
+            }
+
+            WriteBytes(res, 404, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not found"));
+        }
+        catch (Exception ex)
+        {
+            WriteBytes(res, 500, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(ex.Message));
+        }
+    }
+
+    private static void WriteBytes(HttpListenerResponse res, int status, string contentType, byte[] data)
+    {
+        res.StatusCode = status;
+        res.ContentType = contentType;
+        res.ContentLength64 = data.Length;
+        res.Headers["Cache-Control"] = "no-store";
+        res.OutputStream.Write(data, 0, data.Length);
+        res.OutputStream.Close();
+    }
+
+    private static string GetMimeType(string file)
+    {
+        return Path.GetExtension(file).ToLowerInvariant() switch
+        {
+            ".html" => "text/html; charset=utf-8",
+            ".css" => "text/css; charset=utf-8",
+            ".js" => "application/javascript; charset=utf-8",
+            ".json" => "application/json; charset=utf-8",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            ".svg" => "image/svg+xml",
+            _ => "application/octet-stream"
+        };
+    }
+}
