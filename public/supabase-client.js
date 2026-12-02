@@ -1,6 +1,9 @@
 (function () {
   const SESSION_KEY = 'apka_supabase_session';
   const DEFAULT_PROGRESS = { answered: {}, lastQuestionId: 1, examHistory: [] };
+  const INACTIVITY_LIMIT_MS = 48 * 60 * 60 * 1000;
+  let lastTouchWrite = 0;
+  let sessionExpiredReason = null;
 
   function getConfig() {
     const cfg = window.APKA_CONFIG || {};
@@ -49,15 +52,42 @@
       access_token: data.access_token,
       refresh_token: data.refresh_token || '',
       expires_at: expiresAt,
+      last_active_at: Date.now(),
       user: {
         id: data.user.id,
         email: data.user.email || ''
       }
     };
+    sessionExpiredReason = null;
+    lastTouchWrite = Date.now();
     try {
       localStorage.setItem(SESSION_KEY, JSON.stringify(session));
     } catch {}
     return session;
+  }
+
+  function isSessionInactive(session) {
+    if (!session) return true;
+    if (typeof session.last_active_at !== 'number') return false;
+    return (Date.now() - session.last_active_at) > INACTIVITY_LIMIT_MS;
+  }
+
+  function touchActivity(force = false) {
+    const now = Date.now();
+    if (!force && (now - lastTouchWrite) < 60000) return;
+    const session = getSession();
+    if (!session) return;
+    session.last_active_at = now;
+    lastTouchWrite = now;
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    } catch {}
+  }
+
+  function consumeExpiredReason() {
+    const reason = sessionExpiredReason;
+    sessionExpiredReason = null;
+    return reason;
   }
 
   function clearSession() {
@@ -138,12 +168,22 @@
   }
 
   async function ensureValidSession() {
-    const session = getSession();
+    let session = getSession();
     if (!session) return null;
+
+    if (isSessionInactive(session)) {
+      sessionExpiredReason = 'Sesja wygasła po 48 godzinach nieaktywności. Zaloguj się ponownie.';
+      await signOut();
+      return null;
+    }
+
     const nowSec = Math.floor(Date.now() / 1000);
     if (session.expires_at - nowSec <= 60) {
-      return await refreshSession();
+      session = await refreshSession();
+      if (!session) return null;
     }
+
+    touchActivity(true);
     return session;
   }
 
@@ -253,6 +293,8 @@
     signIn,
     signOut,
     ensureValidSession,
+    touchActivity,
+    consumeExpiredReason,
     fetchProfile,
     fetchQuestions,
     fetchProgress,

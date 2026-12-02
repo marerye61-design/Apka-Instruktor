@@ -255,11 +255,12 @@ async function init() {
   if (session) {
     await loadAuthenticatedApp();
   } else {
-    showAuthScreen();
+    showAuthScreen(window.apkaAuth.consumeExpiredReason());
   }
 }
 
 function saveProgress() {
+  window.apkaAuth.touchActivity();
   if (saveProgressTimer) clearTimeout(saveProgressTimer);
   saveProgressTimer = setTimeout(() => {
     window.apkaAuth.saveProgress(state.progress).catch(() => {});
@@ -293,6 +294,7 @@ function evaluateAnswer(q, selectedSet) {
 }
 
 function setView(view) {
+  window.apkaAuth.touchActivity();
   state.view = view;
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.view === view);
