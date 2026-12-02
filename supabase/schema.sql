@@ -103,3 +103,8 @@ create policy "Active users can read apka-data"
   for select
   to authenticated
   using (bucket_id = 'apka-data' and public.has_active_access());
+
+-- 7. Uprawnienia tabel dla roli authenticated (wymagane obok RLS)
+grant usage on schema public to anon, authenticated;
+grant select on public.profiles to authenticated;
+grant select, insert, update on public.user_progress to authenticated;
