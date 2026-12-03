@@ -19,7 +19,7 @@ internal static class Program
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Apka-Instruktor");
-    private static readonly Version CurrentVersion = new(1, 0, 8);
+    private static readonly Version CurrentVersion = new(1, 0, 9);
     private const string GithubLatestReleaseUrl =
         "https://api.github.com/repos/marerye61-design/Apka-Instruktor/releases/latest";
 
@@ -46,12 +46,12 @@ internal static class Program
             cts.Cancel();
             try { listener.Stop(); } catch { }
         };
-        form.Load += (_, _) => _ = Task.Run(() => CheckForUpdatesAsync(form));
+        form.Load += (_, _) => _ = Task.Run(() => CheckForUpdatesAsync(form, manual: false));
 
         Application.Run(form);
     }
 
-    private static async Task CheckForUpdatesAsync(Form form)
+    private static async Task CheckForUpdatesAsync(Form form, bool manual = false)
     {
         try
         {
@@ -61,9 +61,19 @@ internal static class Program
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
-            if (!root.TryGetProperty("tag_name", out var tagEl)) return;
+            if (!root.TryGetProperty("tag_name", out var tagEl))
+            {
+                if (manual && !form.IsDisposed && form.IsHandleCreated)
+                    form.BeginInvoke(new Action(() => MessageBox.Show(form, $"Masz najnowszą wersję aplikacji (v{CurrentVersion}).", "Aktualizacje", MessageBoxButtons.OK, MessageBoxIcon.Information)));
+                return;
+            }
             string tag = (tagEl.GetString() ?? "").TrimStart('v', 'V');
-            if (!Version.TryParse(tag, out var remoteVersion) || remoteVersion <= CurrentVersion) return;
+            if (!Version.TryParse(tag, out var remoteVersion) || remoteVersion <= CurrentVersion)
+            {
+                if (manual && !form.IsDisposed && form.IsHandleCreated)
+                    form.BeginInvoke(new Action(() => MessageBox.Show(form, $"Masz najnowszą wersję aplikacji (v{CurrentVersion}).", "Aktualizacje", MessageBoxButtons.OK, MessageBoxIcon.Information)));
+                return;
+            }
 
             string? downloadUrl = null;
             if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
@@ -79,7 +89,12 @@ internal static class Program
                     }
                 }
             }
-            if (string.IsNullOrWhiteSpace(downloadUrl)) return;
+            if (string.IsNullOrWhiteSpace(downloadUrl))
+            {
+                if (manual && !form.IsDisposed && form.IsHandleCreated)
+                    form.BeginInvoke(new Action(() => MessageBox.Show(form, $"Masz najnowszą wersję aplikacji (v{CurrentVersion}).", "Aktualizacje", MessageBoxButtons.OK, MessageBoxIcon.Information)));
+                return;
+            }
 
             if (form.IsDisposed || !form.IsHandleCreated) return;
             form.BeginInvoke(new Action(async () =>
@@ -98,7 +113,8 @@ internal static class Program
         }
         catch
         {
-            // Offline or GitHub API unavailable — ignore silently on startup
+            if (manual && !form.IsDisposed && form.IsHandleCreated)
+                form.BeginInvoke(new Action(() => MessageBox.Show(form, "Nie udało się połączyć z serwerem aktualizacji.", "Aktualizacje", MessageBoxButtons.OK, MessageBoxIcon.Warning)));
         }
     }
 
@@ -251,6 +267,13 @@ del /q ""%~f0"" >NUL 2>&1
             _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
             _webView.CoreWebView2.Settings.IsBuiltInErrorPageEnabled = true;
+            _webView.CoreWebView2.WebMessageReceived += (_, args) =>
+            {
+                if (args.TryGetWebMessageAsString() == "check-update")
+                {
+                    _ = Task.Run(() => CheckForUpdatesAsync(this, manual: true));
+                }
+            };
             _webView.Source = new Uri(_url);
         }
     }

@@ -468,6 +468,71 @@
     }
   }
 
+  function getDeviceInfo() {
+    if (window.ApkaNative && typeof window.ApkaNative.getPlatform === 'function') {
+      return {
+        platform: String(window.ApkaNative.getPlatform() || 'android'),
+        deviceId: String(window.ApkaNative.getDeviceId?.() || ''),
+        deviceLabel: String(window.ApkaNative.getDeviceLabel?.() || 'Android')
+      };
+    }
+    return {
+      platform: 'windows',
+      deviceId: '',
+      deviceLabel: 'Windows PC'
+    };
+  }
+
+  async function verifyAndBindDevice() {
+    const { url } = getConfig();
+    const dev = getDeviceInfo();
+    const res = await authFetch(`${url}/rest/v1/rpc/verify_and_bind_device`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        p_platform: dev.platform,
+        p_device_id: dev.deviceId,
+        p_device_label: dev.deviceLabel
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`Nie udało się zweryfikować urządzenia (${res.status}).`);
+    }
+    return await res.json();
+  }
+
+  async function adminListUsers() {
+    const { url } = getConfig();
+    const res = await authFetch(`${url}/rest/v1/rpc/admin_list_users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload.message || `Błąd pobierania listy użytkowników (${res.status}).`);
+    }
+    return await res.json();
+  }
+
+  async function adminUpdateUser(userId, isActive, expiresAt) {
+    const { url } = getConfig();
+    const res = await authFetch(`${url}/rest/v1/rpc/admin_update_user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        p_user_id: userId,
+        p_is_active: Boolean(isActive),
+        p_expires_at: expiresAt || null
+      })
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload.message || `Błąd zapisu zmian (${res.status}).`);
+    }
+    return await res.json();
+  }
+
   window.apkaAuth = {
     isConfigured,
     getSession,
@@ -483,6 +548,10 @@
     ensureValidSession,
     touchActivity,
     consumeExpiredReason,
+    getDeviceInfo,
+    verifyAndBindDevice,
+    adminListUsers,
+    adminUpdateUser,
     fetchProfile,
     fetchQuestions,
     fetchProgress,

@@ -4,7 +4,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -36,6 +39,32 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private WebViewAssetLoader assetLoader;
 
+    public class NativeBridge {
+        @JavascriptInterface
+        public String getPlatform() {
+            return "android";
+        }
+
+        @JavascriptInterface
+        public String getDeviceId() {
+            String id = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+            return id != null ? id : "";
+        }
+
+        @JavascriptInterface
+        public String getDeviceLabel() {
+            String mfg = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+            String model = Build.MODEL != null ? Build.MODEL.trim() : "";
+            String combined = (mfg + " " + model).trim();
+            return combined.isEmpty() ? "Android" : combined;
+        }
+
+        @JavascriptInterface
+        public void checkForUpdatesManual() {
+            checkForUpdates(true);
+        }
+    }
+
     @Override
     protected void attachBaseContext(Context newBase) {
         Configuration config = new Configuration(newBase.getResources().getConfiguration());
@@ -62,6 +91,8 @@ public class MainActivity extends AppCompatActivity {
         settings.setTextZoom(100);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
+
+        webView.addJavascriptInterface(new NativeBridge(), "ApkaNative");
 
         webView.setWebViewClient(new WebViewClient() {
             @Nullable
@@ -90,10 +121,10 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        checkForUpdates();
+        checkForUpdates(false);
     }
 
-    private void checkForUpdates() {
+    private void checkForUpdates(boolean manual) {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
@@ -104,7 +135,10 @@ public class MainActivity extends AppCompatActivity {
                 conn.setReadTimeout(5000);
                 conn.setRequestProperty("User-Agent", "Apka-Instruktor-Android-Updater/1.0");
 
-                if (conn.getResponseCode() != 200) return;
+                if (conn.getResponseCode() != 200) {
+                    if (manual) showInfoDialog("Aktualizacje", "Nie udało się sprawdzić aktualizacji (HTTP " + conn.getResponseCode() + ").");
+                    return;
+                }
 
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
@@ -117,7 +151,10 @@ public class MainActivity extends AppCompatActivity {
 
                 JSONObject root = new JSONObject(sb.toString());
                 String tag = root.optString("tag_name", "").replaceFirst("^[vV]", "");
-                if (tag.isEmpty() || compareVersions(tag, BuildConfig.VERSION_NAME) <= 0) return;
+                if (tag.isEmpty() || compareVersions(tag, BuildConfig.VERSION_NAME) <= 0) {
+                    if (manual) showInfoDialog("Aktualizacje", "Masz najnowszą wersję aplikacji (v" + BuildConfig.VERSION_NAME + ").");
+                    return;
+                }
 
                 String apkUrl = null;
                 JSONArray assets = root.optJSONArray("assets");
@@ -131,7 +168,10 @@ public class MainActivity extends AppCompatActivity {
                         }
                     }
                 }
-                if (apkUrl == null || apkUrl.isEmpty()) return;
+                if (apkUrl == null || apkUrl.isEmpty()) {
+                    if (manual) showInfoDialog("Aktualizacje", "Masz najnowszą wersję aplikacji (v" + BuildConfig.VERSION_NAME + ").");
+                    return;
+                }
 
                 final String finalApkUrl = apkUrl;
                 final String remoteVer = tag;
@@ -147,12 +187,23 @@ public class MainActivity extends AppCompatActivity {
                             .setNegativeButton("Później", null)
                             .show();
                 });
-            } catch (Exception ignored) {
-                // Offline or GitHub unavailable
+            } catch (Exception ex) {
+                if (manual) showInfoDialog("Aktualizacje", "Brak połączenia z serwerem aktualizacji.");
             } finally {
                 if (conn != null) conn.disconnect();
             }
         }).start();
+    }
+
+    private void showInfoDialog(String title, String message) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setPositiveButton("OK", null)
+                    .show();
+        });
     }
 
     private static int compareVersions(@NonNull String a, @NonNull String b) {

@@ -6,9 +6,11 @@ const state = {
   progress: {
     answered: {}, // { [id]: { selected: ['A'], correct: true } }
     lastQuestionId: 1,
-    examHistory: []
+    examHistory: [],
+    favorites: []
   },
-  view: 'home', // 'home' | 'study' | 'exam' | 'browse'
+  isAdmin: false,
+  view: 'home', // 'home' | 'study' | 'exam' | 'browse' | 'favorites' | 'admin'
   study: {
     filter: 'ALL', // 'ALL' | 'UNSEEN' | 'MISTAKES' | 'WITH_IMAGES' | 'CATEGORY'
     category: null,
@@ -62,6 +64,8 @@ const resetErrorEl = document.getElementById('resetError');
 const resetSuccessEl = document.getElementById('resetSuccess');
 const backToLoginBtnEl = document.getElementById('backToLoginBtn');
 const userBadgeEl = document.getElementById('userBadge');
+const adminNavBtnEl = document.getElementById('adminNavBtn');
+const checkUpdateBtnEl = document.getElementById('checkUpdateBtn');
 const changePasswordBtnEl = document.getElementById('changePasswordBtn');
 const logoutBtnEl = document.getElementById('logoutBtn');
 const passwordModalEl = document.getElementById('passwordModal');
@@ -134,6 +138,7 @@ function showAuthScreen(errorMessage, successMessage) {
     userBadgeEl.textContent = '';
     userBadgeEl.classList.add('hidden');
   }
+  if (adminNavBtnEl) adminNavBtnEl.classList.add('hidden');
   if (changePasswordBtnEl) changePasswordBtnEl.classList.add('hidden');
   if (logoutBtnEl) logoutBtnEl.classList.add('hidden');
   if (passwordModalEl) passwordModalEl.classList.add('hidden');
@@ -187,6 +192,7 @@ function showAppShell(loginName) {
     userBadgeEl.textContent = loginName || 'Użytkownik';
     userBadgeEl.classList.remove('hidden');
   }
+  if (adminNavBtnEl) adminNavBtnEl.classList.toggle('hidden', !state.isAdmin);
   if (changePasswordBtnEl) changePasswordBtnEl.classList.remove('hidden');
   if (logoutBtnEl) logoutBtnEl.classList.remove('hidden');
 }
@@ -206,7 +212,8 @@ async function handleLogout(errorMessage) {
   state.questions = [];
   state.byId = new Map();
   state.categories = [];
-  state.progress = { answered: {}, lastQuestionId: 1, examHistory: [] };
+  state.isAdmin = false;
+  state.progress = { answered: {}, lastQuestionId: 1, examHistory: [], favorites: [] };
   state.view = 'home';
   state.study.pool = [];
   state.exam.active = false;
@@ -224,14 +231,14 @@ async function loadAuthenticatedApp() {
   mainEl.innerHTML = '<div class="loading-box">Weryfikacja dostępu i ładowanie bazy pytań...</div>';
 
   try {
-    const profile = await window.apkaAuth.fetchProfile();
-    const expired = profile?.expires_at && new Date(profile.expires_at) <= new Date();
-    if (!profile || !profile.is_active || expired) {
-      await handleLogout('Twoje konto jest nieaktywne lub dostęp wygasł. Skontaktuj się z administratorem.');
+    const deviceRes = await window.apkaAuth.verifyAndBindDevice();
+    if (!deviceRes || !deviceRes.allowed) {
+      await handleLogout(deviceRes?.reason || 'Brak dostępu z tego urządzenia.');
       return;
     }
 
-    showAppShell(profile.login || fallbackLogin);
+    state.isAdmin = Boolean(deviceRes.is_admin);
+    showAppShell(deviceRes.login || fallbackLogin);
 
     const [questionsData, loadedProgress] = await Promise.all([
       window.apkaAuth.fetchQuestions(),
@@ -256,10 +263,14 @@ async function loadAuthenticatedApp() {
         if (state.byId.has(Number(idStr))) validAnswered[idStr] = val;
       }
       const lastId = state.byId.has(loadedProgress.lastQuestionId) ? loadedProgress.lastQuestionId : 1;
+      const validFavs = Array.isArray(loadedProgress.favorites)
+        ? loadedProgress.favorites.map(Number).filter(id => state.byId.has(id))
+        : [];
       state.progress = {
         answered: validAnswered,
         lastQuestionId: lastId,
-        examHistory: Array.isArray(loadedProgress.examHistory) ? loadedProgress.examHistory : []
+        examHistory: Array.isArray(loadedProgress.examHistory) ? loadedProgress.examHistory : [],
+        favorites: Array.from(new Set(validFavs))
       };
     }
   } catch (err) {
@@ -276,6 +287,16 @@ async function init() {
 
   if (logoutBtnEl) {
     logoutBtnEl.addEventListener('click', () => handleLogout());
+  }
+
+  if (checkUpdateBtnEl) {
+    checkUpdateBtnEl.addEventListener('click', () => {
+      if (window.ApkaNative && typeof window.ApkaNative.checkForUpdatesManual === 'function') {
+        window.ApkaNative.checkForUpdatesManual();
+      } else if (window.chrome?.webview && typeof window.chrome.webview.postMessage === 'function') {
+        window.chrome.webview.postMessage('check-update');
+      }
+    });
   }
 
   const closePasswordModal = () => {
@@ -612,6 +633,22 @@ function getStats() {
   return { total, answeredCount, correctCount, mistakeCount, unseenCount, withImageCount };
 }
 
+function isFavorite(qId) {
+  return Array.isArray(state.progress.favorites) && state.progress.favorites.includes(qId);
+}
+
+function toggleFavorite(qId) {
+  if (!Array.isArray(state.progress.favorites)) state.progress.favorites = [];
+  const idx = state.progress.favorites.indexOf(qId);
+  if (idx >= 0) {
+    state.progress.favorites.splice(idx, 1);
+  } else {
+    state.progress.favorites.push(qId);
+  }
+  saveProgress();
+  return idx < 0;
+}
+
 function startStudy(filter, category = null, startQuestionId = null, shuffled = false) {
   let pool = state.questions;
   if (filter === 'UNSEEN') {
@@ -620,6 +657,9 @@ function startStudy(filter, category = null, startQuestionId = null, shuffled = 
     pool = state.questions.filter(q => state.progress.answered[q.id] && !state.progress.answered[q.id].correct);
   } else if (filter === 'WITH_IMAGES') {
     pool = state.questions.filter(q => Boolean(q.imageFile));
+  } else if (filter === 'FAVORITES') {
+    const favSet = new Set(state.progress.favorites || []);
+    pool = state.questions.filter(q => favSet.has(q.id));
   } else if (filter === 'CATEGORY' && category) {
     pool = state.questions.filter(q => (q.category || 'Inne') === category);
   }
@@ -928,6 +968,8 @@ function render() {
   else if (state.view === 'study') renderStudy();
   else if (state.view === 'exam') renderExam();
   else if (state.view === 'browse') renderBrowse();
+  else if (state.view === 'favorites') renderFavorites();
+  else if (state.view === 'admin') renderAdmin();
 }
 
 function renderCategoryGrid() {
@@ -1131,7 +1173,8 @@ function renderStudy() {
   const sessionPct = Math.round(((state.study.index + 1) / pool.length) * 100);
   const filterLabel = state.study.filter === 'CATEGORY'
     ? state.study.category
-    : ({ ALL: 'Wszystkie pytania', UNSEEN: 'Nierozwiązane', MISTAKES: 'Błędne do poprawy', WITH_IMAGES: 'Z ilustracją / znakiem' }[state.study.filter] || 'Nauka');
+    : ({ ALL: 'Wszystkie pytania', UNSEEN: 'Nierozwiązane', MISTAKES: 'Błędne do poprawy', WITH_IMAGES: 'Z ilustracją / znakiem', FAVORITES: 'Ulubione' }[state.study.filter] || 'Nauka');
+  const favActive = isFavorite(q.id);
 
   mainEl.innerHTML = `
     <div class="study-toolbar">
@@ -1140,6 +1183,7 @@ function renderStudy() {
         <span class="badge badge-primary">${escapeHtml(filterLabel)}</span>
         <span class="badge">Pytanie ${state.study.index + 1} z ${pool.length}</span>
         <span class="badge">Nr ${q.id}</span>
+        <button class="fav-btn ${favActive ? 'active' : ''}" id="btnStudyFav" title="Dodaj lub usuń z ulubionych">${favActive ? '★ W ulubionych' : '☆ Do ulubionych'}</button>
       </div>
       <div class="toolbar-group">
         <form class="jump-form" id="jumpForm">
@@ -1251,6 +1295,11 @@ function renderStudy() {
   `;
 
   document.getElementById('btnStudyHome').addEventListener('click', () => setView('home'));
+  document.getElementById('btnStudyFav').addEventListener('click', e => {
+    const nowFav = toggleFavorite(q.id);
+    e.currentTarget.classList.toggle('active', nowFav);
+    e.currentTarget.textContent = nowFav ? '★ W ulubionych' : '☆ Do ulubionych';
+  });
   document.getElementById('btnStudyRandom').addEventListener('click', pickRandomInStudy);
   if (q.imageFile) {
     document.getElementById('studyImgBox').addEventListener('click', () => openImageModal(q.imageFile, q.id));
@@ -1534,7 +1583,10 @@ function updateBrowseResults() {
               </div>
               <div class="browse-q-text">${escapeHtml(q.question)}</div>
             </div>
-            <button class="btn btn-primary btn-sm">Otwórz</button>
+            <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+              <button class="fav-btn browse-fav-btn ${isFavorite(q.id) ? 'active' : ''}" data-fav-qid="${q.id}" title="Ulubione">${isFavorite(q.id) ? '★' : '☆'}</button>
+              <button class="btn btn-primary btn-sm">Otwórz</button>
+            </div>
           </div>
         `;
       }).join('')}
@@ -1553,6 +1605,16 @@ function updateBrowseResults() {
       updateBrowseResults();
     });
   }
+
+  wrap.querySelectorAll('.browse-fav-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const qid = parseInt(btn.dataset.favQid, 10);
+      const nowFav = toggleFavorite(qid);
+      btn.classList.toggle('active', nowFav);
+      btn.textContent = nowFav ? '★' : '☆';
+    });
+  });
 
   wrap.querySelectorAll('.browse-item').forEach(el => {
     el.addEventListener('click', () => {
@@ -1602,6 +1664,171 @@ function renderBrowse() {
     state.browse.limit = 60;
     updateBrowseResults();
   });
+}
+
+function renderFavorites() {
+  const favIds = state.progress.favorites || [];
+  const favQuestions = favIds.map(id => state.byId.get(id)).filter(Boolean);
+
+  mainEl.innerHTML = `
+    <div class="card">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
+        <div>
+          <h2>Ulubione pytania <span class="badge badge-primary">${favQuestions.length}</span></h2>
+          <p class="muted-text" style="margin:4px 0 0;">Pytania oznaczone gwiazdką (★) do szybkiej powtórki przed egzaminem.</p>
+        </div>
+        ${favQuestions.length > 0 ? '<button class="btn btn-primary" id="btnStartFavStudy">Ucz się z ulubionych</button>' : ''}
+      </div>
+
+      ${favQuestions.length === 0 ? `
+        <div class="muted-text" style="padding:36px 12px; text-align:center;">
+          Nie masz jeszcze żadnych ulubionych pytań.<br>Kliknij <strong>„☆ Do ulubionych”</strong> podczas nauki lub w katalogu pytań.
+        </div>
+      ` : `
+        <div id="browseResults" style="margin-top:16px;">
+          ${favQuestions.map(q => {
+            const st = state.progress.answered[q.id];
+            return `
+              <div class="browse-item" data-qid="${q.id}">
+                <div>
+                  <div class="toolbar-group">
+                    <span class="badge">Nr ${q.id}</span>
+                    <span class="badge">${escapeHtml(q.category)}</span>
+                    ${st ? `<span class="badge ${st.correct ? 'badge-success' : 'badge-danger'}">${st.correct ? 'Zaliczone' : 'Błędne'}</span>` : ''}
+                  </div>
+                  <div class="browse-q-text">${escapeHtml(q.question)}</div>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+                  <button class="fav-btn active fav-remove-btn" data-fav-qid="${q.id}" title="Usuń z ulubionych">★</button>
+                  <button class="btn btn-primary btn-sm">Otwórz</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `}
+    </div>
+  `;
+
+  const startBtn = document.getElementById('btnStartFavStudy');
+  if (startBtn) {
+    startBtn.addEventListener('click', () => startStudy('FAVORITES'));
+  }
+
+  mainEl.querySelectorAll('.fav-remove-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const qid = parseInt(btn.dataset.favQid, 10);
+      toggleFavorite(qid);
+      renderFavorites();
+    });
+  });
+
+  mainEl.querySelectorAll('.browse-item').forEach(el => {
+    el.addEventListener('click', () => {
+      const qid = parseInt(el.dataset.qid, 10);
+      startStudy('FAVORITES', null, qid);
+    });
+  });
+}
+
+async function renderAdmin() {
+  if (!state.isAdmin) {
+    setView('home');
+    return;
+  }
+  mainEl.innerHTML = '<div class="loading-box">Ładowanie panelu administratora...</div>';
+
+  try {
+    const users = await window.apkaAuth.adminListUsers();
+    const list = Array.isArray(users) ? users : [];
+    const activeCount = list.filter(u => u.is_active).length;
+
+    mainEl.innerHTML = `
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
+          <div>
+            <h2>Panel Admina</h2>
+            <p class="muted-text" style="margin:4px 0 0;">Użytkowników: <strong>${list.length}</strong> • Aktywnych: <strong>${activeCount}</strong></p>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btnAdminRefresh">Odśwież</button>
+        </div>
+
+        <div class="admin-list">
+          ${list.map(u => {
+            const answeredObj = u.progress?.answered || {};
+            const ansEntries = Object.values(answeredObj);
+            const ansCount = ansEntries.length;
+            const okCount = ansEntries.filter(v => v && v.correct).length;
+            const acc = ansCount > 0 ? Math.round((okCount / ansCount) * 100) : 0;
+            const exams = Array.isArray(u.progress?.examHistory) ? u.progress.examHistory : [];
+            const passedExams = exams.filter(e => e && e.passed).length;
+            const lastSeen = u.last_seen_at ? new Date(u.last_seen_at).toLocaleString('pl-PL') : 'nigdy';
+            const expVal = u.expires_at ? String(u.expires_at).slice(0, 10) : '';
+
+            return `
+              <div class="admin-user-card" data-uid="${escapeHtml(u.id)}">
+                <div class="admin-user-top">
+                  <div>
+                    <strong>${escapeHtml(u.login)}</strong>
+                    <span class="muted-text" style="margin-left:8px;">${escapeHtml(u.email || '')}</span>
+                  </div>
+                  <div class="toolbar-group">
+                    ${u.is_admin ? '<span class="badge badge-primary">Admin</span>' : ''}
+                    ${u.mobile_only ? '<span class="badge badge-warning">Tylko telefon</span>' : ''}
+                    <span class="badge ${u.is_active ? 'badge-success' : 'badge-danger'}">${u.is_active ? 'Aktywny' : 'Zablokowany'}</span>
+                  </div>
+                </div>
+                <div class="admin-user-meta">
+                  <span>Pytania: <strong>${ansCount}</strong> (skuteczność <strong>${acc}%</strong>)</span>
+                  <span>Egzaminy: <strong>${passedExams}/${exams.length}</strong> zdanych</span>
+                  <span>Ostatnio: <strong>${escapeHtml(lastSeen)}</strong></span>
+                  ${u.bound_device_label ? `<span>Telefon: <strong>${escapeHtml(u.bound_device_label)}</strong></span>` : ''}
+                </div>
+                <div class="admin-user-controls">
+                  <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                    <input type="checkbox" class="admin-active-cb" ${u.is_active ? 'checked' : ''} ${u.is_admin ? 'disabled' : ''} />
+                    <span>Konto aktywne</span>
+                  </label>
+                  <label style="display:inline-flex; align-items:center; gap:6px;">
+                    <span>Ważne do:</span>
+                    <input type="date" class="admin-date-input" value="${escapeHtml(expVal)}" ${u.is_admin ? 'disabled' : ''} />
+                  </label>
+                  <button class="btn btn-primary btn-sm admin-save-btn" ${u.is_admin ? 'disabled' : ''}>Zapisz</button>
+                  <span class="admin-save-msg muted-text" style="font-size:12px;"></span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btnAdminRefresh').addEventListener('click', renderAdmin);
+    mainEl.querySelectorAll('.admin-user-card').forEach(card => {
+      const uid = card.dataset.uid;
+      const cb = card.querySelector('.admin-active-cb');
+      const dateInput = card.querySelector('.admin-date-input');
+      const saveBtn = card.querySelector('.admin-save-btn');
+      const msgEl = card.querySelector('.admin-save-msg');
+      if (!saveBtn) return;
+      saveBtn.addEventListener('click', async () => {
+        saveBtn.disabled = true;
+        msgEl.textContent = 'Zapisywanie...';
+        try {
+          const expIso = dateInput.value ? `${dateInput.value}T23:59:59Z` : null;
+          await window.apkaAuth.adminUpdateUser(uid, cb.checked, expIso);
+          msgEl.textContent = 'Zapisano!';
+          setTimeout(() => { if (state.view === 'admin') renderAdmin(); }, 500);
+        } catch (err) {
+          msgEl.textContent = err.message || 'Błąd zapisu';
+          saveBtn.disabled = false;
+        }
+      });
+    });
+  } catch (err) {
+    mainEl.innerHTML = `<div class="card"><h3>Panel Admina</h3><p>${escapeHtml(err.message)}</p></div>`;
+  }
 }
 
 init();
