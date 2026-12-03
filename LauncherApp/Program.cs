@@ -19,7 +19,7 @@ internal static class Program
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Apka-Instruktor");
-    private static readonly Version CurrentVersion = new(1, 0, 4);
+    private static readonly Version CurrentVersion = new(1, 0, 5);
     private const string GithubLatestReleaseUrl =
         "https://api.github.com/repos/marerye61-design/Apka-Instruktor/releases/latest";
 

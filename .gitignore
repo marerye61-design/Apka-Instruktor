@@ -8,3 +8,5 @@ AndroidApp/build/
 AndroidApp/app/build/
 AndroidApp/local.properties
 AndroidApp/app/src/main/assets/
+AndroidApp/release.keystore
+AndroidApp/keystore.properties
