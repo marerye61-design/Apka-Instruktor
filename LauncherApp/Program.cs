@@ -19,7 +19,7 @@ internal static class Program
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Apka-Instruktor");
-    private static readonly Version CurrentVersion = new(1, 0, 7);
+    private static readonly Version CurrentVersion = new(1, 0, 8);
     private const string GithubLatestReleaseUrl =
         "https://api.github.com/repos/marerye61-design/Apka-Instruktor/releases/latest";
 
@@ -71,7 +71,7 @@ internal static class Program
                 foreach (var asset in assetsEl.EnumerateArray())
                 {
                     string name = asset.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
-                    if (name.Equals("Apka-Instruktor.exe", StringComparison.OrdinalIgnoreCase) &&
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
                         asset.TryGetProperty("browser_download_url", out var u))
                     {
                         downloadUrl = u.GetString();
