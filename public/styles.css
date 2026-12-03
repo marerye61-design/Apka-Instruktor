@@ -1374,3 +1374,12 @@ input:focus, select:focus {
     padding: 20px;
   }
 }
+
+.modal-content-sm {
+  max-width: 440px;
+  width: 100%;
+}
+
+.modal-form-body {
+  padding: 20px;
+}

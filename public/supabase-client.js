@@ -448,6 +448,26 @@
     }
   }
 
+  async function changePassword(newPassword) {
+    if (!newPassword || newPassword.length < 6) {
+      throw new Error('Nowe hasło musi mieć co najmniej 6 znaków.');
+    }
+    const { url } = getConfig();
+    const res = await authFetch(`${url}/auth/v1/user`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: newPassword })
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload.msg || payload.error_description || `Nie udało się zmienić hasła (${res.status}).`);
+    }
+    const remembered = getRememberedCredentials();
+    if (remembered) {
+      saveRememberedCredentials(remembered.login, newPassword);
+    }
+  }
+
   window.apkaAuth = {
     isConfigured,
     getSession,
@@ -458,6 +478,7 @@
     signIn,
     requestPasswordReset,
     confirmPasswordReset,
+    changePassword,
     signOut,
     ensureValidSession,
     touchActivity,

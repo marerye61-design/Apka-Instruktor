@@ -62,7 +62,17 @@ const resetErrorEl = document.getElementById('resetError');
 const resetSuccessEl = document.getElementById('resetSuccess');
 const backToLoginBtnEl = document.getElementById('backToLoginBtn');
 const userBadgeEl = document.getElementById('userBadge');
+const changePasswordBtnEl = document.getElementById('changePasswordBtn');
 const logoutBtnEl = document.getElementById('logoutBtn');
+const passwordModalEl = document.getElementById('passwordModal');
+const passwordModalBackdropEl = document.getElementById('passwordModalBackdrop');
+const passwordModalCloseBtnEl = document.getElementById('passwordModalCloseBtn');
+const changePasswordFormEl = document.getElementById('changePasswordForm');
+const newPasswordInputEl = document.getElementById('newPasswordInput');
+const confirmNewPasswordInputEl = document.getElementById('confirmNewPasswordInput');
+const changePasswordErrorEl = document.getElementById('changePasswordError');
+const changePasswordSuccessEl = document.getElementById('changePasswordSuccess');
+const changePasswordSubmitBtnEl = document.getElementById('changePasswordSubmitBtn');
 
 let globalEventsBound = false;
 let saveProgressTimer = null;
@@ -124,7 +134,9 @@ function showAuthScreen(errorMessage, successMessage) {
     userBadgeEl.textContent = '';
     userBadgeEl.classList.add('hidden');
   }
+  if (changePasswordBtnEl) changePasswordBtnEl.classList.add('hidden');
   if (logoutBtnEl) logoutBtnEl.classList.add('hidden');
+  if (passwordModalEl) passwordModalEl.classList.add('hidden');
 
   if (authErrorEl) {
     if (errorMessage) {
@@ -175,6 +187,7 @@ function showAppShell(loginName) {
     userBadgeEl.textContent = loginName || 'Użytkownik';
     userBadgeEl.classList.remove('hidden');
   }
+  if (changePasswordBtnEl) changePasswordBtnEl.classList.remove('hidden');
   if (logoutBtnEl) logoutBtnEl.classList.remove('hidden');
 }
 
@@ -263,6 +276,71 @@ async function init() {
 
   if (logoutBtnEl) {
     logoutBtnEl.addEventListener('click', () => handleLogout());
+  }
+
+  const closePasswordModal = () => {
+    if (passwordModalEl) passwordModalEl.classList.add('hidden');
+  };
+  if (changePasswordBtnEl) {
+    changePasswordBtnEl.addEventListener('click', () => {
+      if (changePasswordErrorEl) changePasswordErrorEl.classList.add('hidden');
+      if (changePasswordSuccessEl) changePasswordSuccessEl.classList.add('hidden');
+      if (newPasswordInputEl) newPasswordInputEl.value = '';
+      if (confirmNewPasswordInputEl) confirmNewPasswordInputEl.value = '';
+      if (passwordModalEl) passwordModalEl.classList.remove('hidden');
+      if (newPasswordInputEl) newPasswordInputEl.focus();
+    });
+  }
+  if (passwordModalBackdropEl) passwordModalBackdropEl.addEventListener('click', closePasswordModal);
+  if (passwordModalCloseBtnEl) passwordModalCloseBtnEl.addEventListener('click', closePasswordModal);
+
+  if (changePasswordFormEl) {
+    changePasswordFormEl.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (changePasswordErrorEl) changePasswordErrorEl.classList.add('hidden');
+      if (changePasswordSuccessEl) changePasswordSuccessEl.classList.add('hidden');
+
+      const newPass = newPasswordInputEl ? newPasswordInputEl.value : '';
+      const confirmPass = confirmNewPasswordInputEl ? confirmNewPasswordInputEl.value : '';
+      if (newPass.length < 6) {
+        if (changePasswordErrorEl) {
+          changePasswordErrorEl.textContent = 'Nowe hasło musi mieć co najmniej 6 znaków.';
+          changePasswordErrorEl.classList.remove('hidden');
+        }
+        return;
+      }
+      if (newPass !== confirmPass) {
+        if (changePasswordErrorEl) {
+          changePasswordErrorEl.textContent = 'Hasła nie są identyczne.';
+          changePasswordErrorEl.classList.remove('hidden');
+        }
+        return;
+      }
+
+      if (changePasswordSubmitBtnEl) {
+        changePasswordSubmitBtnEl.disabled = true;
+        changePasswordSubmitBtnEl.textContent = 'Zapisywanie...';
+      }
+      try {
+        await window.apkaAuth.changePassword(newPass);
+        if (newPasswordInputEl) newPasswordInputEl.value = '';
+        if (confirmNewPasswordInputEl) confirmNewPasswordInputEl.value = '';
+        if (changePasswordSuccessEl) {
+          changePasswordSuccessEl.textContent = 'Hasło zostało zmienione.';
+          changePasswordSuccessEl.classList.remove('hidden');
+        }
+      } catch (err) {
+        if (changePasswordErrorEl) {
+          changePasswordErrorEl.textContent = err.message || 'Nie udało się zmienić hasła.';
+          changePasswordErrorEl.classList.remove('hidden');
+        }
+      } finally {
+        if (changePasswordSubmitBtnEl) {
+          changePasswordSubmitBtnEl.disabled = false;
+          changePasswordSubmitBtnEl.textContent = 'Zapisz nowe hasło';
+        }
+      }
+    });
   }
 
   if (loginFormEl) {
@@ -483,6 +561,10 @@ function bindGlobalEvents() {
 
   // Keyboard shortcuts
   document.addEventListener('keydown', e => {
+    if (passwordModalEl && !passwordModalEl.classList.contains('hidden')) {
+      if (e.key === 'Escape') passwordModalEl.classList.add('hidden');
+      return;
+    }
     if (!modal.classList.contains('hidden')) {
       if (e.key === 'Escape') closeModal();
       return;
