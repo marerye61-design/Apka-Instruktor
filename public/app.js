@@ -261,6 +261,10 @@ async function loadAuthenticatedApp() {
 async function init() {
   initAppearance();
 
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && location.hostname !== 'appassets.androidplatform.net') {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
   if (logoutBtnEl) {
     logoutBtnEl.addEventListener('click', () => handleLogout());
   }
@@ -513,7 +517,7 @@ function openImageModal(imageFile, questionId) {
   const modal = document.getElementById('imageModal');
   const modalImg = document.getElementById('modalImg');
   document.getElementById('modalTitle').textContent = `Ilustracja do pytania nr ${questionId}`;
-  modalImg.src = `/images/${imageFile}`;
+  modalImg.src = `./images/${imageFile}`;
   modalImg.classList.remove('zoomed');
   document.getElementById('modalZoomBtn').textContent = 'Powiększ 2.5×';
   modal.classList.remove('hidden');
@@ -1076,7 +1080,7 @@ function renderStudy() {
       <div class="question-layout ${q.imageFile ? 'with-image' : ''}">
         ${q.imageFile ? `
           <div class="question-image-box" id="studyImgBox">
-            <img src="/images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
+            <img src="./images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
             <div class="image-hint">🔍 Kliknij, aby powiększyć ilustrację</div>
           </div>
         ` : ''}
@@ -1277,7 +1281,7 @@ function renderExam() {
             <div class="exam-result-layout ${q.imageFile ? 'with-image' : ''}">
               ${q.imageFile ? `
                 <div class="exam-result-image-box" data-img="${escapeHtml(q.imageFile)}" data-qid="${q.id}">
-                  <img src="/images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
+                  <img src="./images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
                   <div class="image-hint">🔍 Powiększ ilustrację</div>
                 </div>
               ` : ''}
@@ -1354,7 +1358,7 @@ function renderExam() {
       <div class="question-layout ${q.imageFile ? 'with-image' : ''}">
         ${q.imageFile ? `
           <div class="question-image-box" id="examImgBox">
-            <img src="/images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
+            <img src="./images/${escapeHtml(q.imageFile)}" alt="Ilustracja do pytania ${q.id}" />
             <div class="image-hint">🔍 Kliknij, aby powiększyć ilustrację</div>
           </div>
         ` : ''}
