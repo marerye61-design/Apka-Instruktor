@@ -11,6 +11,8 @@ create table if not exists public.profiles (
   mobile_only boolean not null default false,
   bound_device_id text,
   bound_device_label text,
+  bound_pc_id text,
+  bound_pc_label text,
   last_seen_at timestamptz,
   created_at timestamptz not null default now()
 );
@@ -19,6 +21,8 @@ alter table public.profiles add column if not exists is_admin boolean not null d
 alter table public.profiles add column if not exists mobile_only boolean not null default false;
 alter table public.profiles add column if not exists bound_device_id text;
 alter table public.profiles add column if not exists bound_device_label text;
+alter table public.profiles add column if not exists bound_pc_id text;
+alter table public.profiles add column if not exists bound_pc_label text;
 alter table public.profiles add column if not exists last_seen_at timestamptz;
 
 -- 2. Tabela postępów użytkownika (odpowiedzi + historia egzaminów)
@@ -168,25 +172,30 @@ begin
   end if;
 
   if v_prof.mobile_only then
-    if v_platform <> 'android' then
-      return jsonb_build_object('allowed', false, 'reason', 'To konto jest przypisane wyłącznie do telefonu (Android) i nie działa na komputerze.');
-    end if;
-    if v_device_id = '' then
-      return jsonb_build_object('allowed', false, 'reason', 'Nie udało się zidentyfikować urządzenia.');
-    end if;
-    if v_prof.bound_device_id is null then
-      update public.profiles
-      set bound_device_id = v_device_id,
-          bound_device_label = v_label,
-          last_seen_at = now()
-      where id = auth.uid();
-      v_prof.bound_device_label := v_label;
-      v_bound_now := true;
-    elsif v_prof.bound_device_id <> v_device_id then
-      return jsonb_build_object(
-        'allowed', false,
-        'reason', 'To konto jest przypisane do innego telefonu (' || coalesce(v_prof.bound_device_label, 'nieznane urządzenie') || ').'
-      );
+    if v_platform = 'android' then
+      if v_device_id = '' then
+        return jsonb_build_object('allowed', false, 'reason', 'Nie udało się zidentyfikować telefonu.');
+      end if;
+      if v_prof.bound_device_id is null then
+        update public.profiles
+        set bound_device_id = v_device_id,
+            bound_device_label = v_label,
+            last_seen_at = now()
+        where id = auth.uid();
+        v_prof.bound_device_label := v_label;
+        v_bound_now := true;
+      elsif v_prof.bound_device_id <> v_device_id then
+        return jsonb_build_object(
+          'allowed', false,
+          'reason', 'To konto jest przypisane do innego telefonu (' || coalesce(v_prof.bound_device_label, 'nieznane urządzenie') || ').'
+        );
+      end if;
+    elsif v_platform = 'windows' then
+      if v_prof.bound_pc_id is null or v_device_id = '' or v_prof.bound_pc_id <> v_device_id then
+        return jsonb_build_object('allowed', false, 'reason', 'To konto nie ma dostępu z tego komputera.');
+      end if;
+    else
+      return jsonb_build_object('allowed', false, 'reason', 'To konto jest przypisane wyłącznie do autoryzowanych urządzeń.');
     end if;
   end if;
 

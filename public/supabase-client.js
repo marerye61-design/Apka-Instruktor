@@ -476,6 +476,13 @@
         deviceLabel: String(window.ApkaNative.getDeviceLabel?.() || 'Android')
       };
     }
+    if (window.ApkaDesktop && window.ApkaDesktop.platform) {
+      return {
+        platform: String(window.ApkaDesktop.platform),
+        deviceId: String(window.ApkaDesktop.deviceId || ''),
+        deviceLabel: String(window.ApkaDesktop.deviceLabel || 'Windows PC')
+      };
+    }
     return {
       platform: 'windows',
       deviceId: '',

@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 namespace ApkaInstruktor;
 
@@ -19,7 +20,7 @@ internal static class Program
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Apka-Instruktor");
-    private static readonly Version CurrentVersion = new(1, 0, 9);
+    private static readonly Version CurrentVersion = new(1, 0, 10);
     private const string GithubLatestReleaseUrl =
         "https://api.github.com/repos/marerye61-design/Apka-Instruktor/releases/latest";
 
@@ -274,7 +275,27 @@ del /q ""%~f0"" >NUL 2>&1
                     _ = Task.Run(() => CheckForUpdatesAsync(this, manual: true));
                 }
             };
+            string desktopJson = JsonSerializer.Serialize(new
+            {
+                platform = "windows",
+                deviceId = GetMachineGuid(),
+                deviceLabel = Environment.MachineName
+            });
+            await _webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync($"window.ApkaDesktop = {desktopJson};");
             _webView.Source = new Uri(_url);
+        }
+
+        private static string GetMachineGuid()
+        {
+            try
+            {
+                object? val = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography", "MachineGuid", "");
+                return val?.ToString()?.Trim() ?? "";
+            }
+            catch
+            {
+                return "";
+            }
         }
     }
 
