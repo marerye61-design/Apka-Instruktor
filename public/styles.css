@@ -1280,6 +1280,41 @@ input:focus, select:focus {
   font-size: calc(13px * var(--font-scale));
 }
 
+.auth-success {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
+  font-size: calc(13px * var(--font-scale));
+}
+
+.auth-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(13px * var(--font-scale));
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.auth-link-btn {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: var(--primary-text);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 600;
+  cursor: pointer;
+  padding: 6px 4px;
+  text-align: center;
+}
+
+.auth-link-btn:hover {
+  text-decoration: underline;
+}
+
 .auth-submit {
   width: 100%;
   margin-top: 4px;

@@ -43,13 +43,30 @@ const appShellEl = document.getElementById('app');
 const loginFormEl = document.getElementById('loginForm');
 const loginInputEl = document.getElementById('loginInput');
 const passwordInputEl = document.getElementById('passwordInput');
+const rememberMeInputEl = document.getElementById('rememberMeInput');
 const authErrorEl = document.getElementById('authError');
+const authSuccessEl = document.getElementById('authSuccess');
 const loginSubmitBtnEl = document.getElementById('loginSubmitBtn');
+const openResetBtnEl = document.getElementById('openResetBtn');
+const resetSectionEl = document.getElementById('resetSection');
+const resetRequestFormEl = document.getElementById('resetRequestForm');
+const resetLoginInputEl = document.getElementById('resetLoginInput');
+const resetRequestBtnEl = document.getElementById('resetRequestBtn');
+const resetConfirmFormEl = document.getElementById('resetConfirmForm');
+const resetTargetInfoEl = document.getElementById('resetTargetInfo');
+const resetCodeInputEl = document.getElementById('resetCodeInput');
+const resetNewPasswordInputEl = document.getElementById('resetNewPasswordInput');
+const resetConfirmPasswordInputEl = document.getElementById('resetConfirmPasswordInput');
+const resetConfirmBtnEl = document.getElementById('resetConfirmBtn');
+const resetErrorEl = document.getElementById('resetError');
+const resetSuccessEl = document.getElementById('resetSuccess');
+const backToLoginBtnEl = document.getElementById('backToLoginBtn');
 const userBadgeEl = document.getElementById('userBadge');
 const logoutBtnEl = document.getElementById('logoutBtn');
 
 let globalEventsBound = false;
 let saveProgressTimer = null;
+let pendingResetEmail = '';
 
 /* ===== Theme & Font Size Preferences ===== */
 function applyAppearance(theme, fontSize) {
@@ -98,9 +115,11 @@ function initAppearance() {
   });
 }
 
-function showAuthScreen(errorMessage) {
+function showAuthScreen(errorMessage, successMessage) {
   if (appShellEl) appShellEl.classList.add('hidden');
   if (authScreenEl) authScreenEl.classList.remove('hidden');
+  if (loginFormEl) loginFormEl.classList.remove('hidden');
+  if (resetSectionEl) resetSectionEl.classList.add('hidden');
   if (userBadgeEl) {
     userBadgeEl.textContent = '';
     userBadgeEl.classList.add('hidden');
@@ -116,7 +135,37 @@ function showAuthScreen(errorMessage) {
       authErrorEl.classList.add('hidden');
     }
   }
+  if (authSuccessEl) {
+    if (successMessage) {
+      authSuccessEl.textContent = successMessage;
+      authSuccessEl.classList.remove('hidden');
+    } else {
+      authSuccessEl.textContent = '';
+      authSuccessEl.classList.add('hidden');
+    }
+  }
+
+  const remembered = window.apkaAuth.getRememberedCredentials();
+  if (remembered) {
+    if (loginInputEl && !loginInputEl.value) loginInputEl.value = remembered.login;
+    if (passwordInputEl && !passwordInputEl.value) passwordInputEl.value = remembered.password;
+    if (rememberMeInputEl) rememberMeInputEl.checked = true;
+  }
+
   if (loginInputEl) loginInputEl.focus();
+}
+
+function showResetScreen() {
+  if (loginFormEl) loginFormEl.classList.add('hidden');
+  if (resetSectionEl) resetSectionEl.classList.remove('hidden');
+  if (resetConfirmFormEl) resetConfirmFormEl.classList.add('hidden');
+  if (resetErrorEl) { resetErrorEl.textContent = ''; resetErrorEl.classList.add('hidden'); }
+  if (resetSuccessEl) { resetSuccessEl.textContent = ''; resetSuccessEl.classList.add('hidden'); }
+  pendingResetEmail = '';
+  if (resetLoginInputEl) {
+    resetLoginInputEl.value = loginInputEl ? loginInputEl.value.trim() : '';
+    resetLoginInputEl.focus();
+  }
 }
 
 function showAppShell(loginName) {
@@ -225,15 +274,22 @@ async function init() {
       }
       const login = loginInputEl ? loginInputEl.value : '';
       const password = passwordInputEl ? passwordInputEl.value : '';
+      const remember = rememberMeInputEl ? rememberMeInputEl.checked : true;
 
       if (authErrorEl) authErrorEl.classList.add('hidden');
+      if (authSuccessEl) authSuccessEl.classList.add('hidden');
       if (loginSubmitBtnEl) {
         loginSubmitBtnEl.disabled = true;
         loginSubmitBtnEl.textContent = 'Logowanie...';
       }
 
       try {
-        await window.apkaAuth.signIn(login, password);
+        await window.apkaAuth.signIn(login, password, remember);
+        if (remember) {
+          window.apkaAuth.saveRememberedCredentials(login, password);
+        } else {
+          window.apkaAuth.clearRememberedCredentials();
+        }
         await loadAuthenticatedApp();
       } catch (err) {
         showAuthScreen(err.message || 'Nie udało się zalogować.');
@@ -241,6 +297,97 @@ async function init() {
         if (loginSubmitBtnEl) {
           loginSubmitBtnEl.disabled = false;
           loginSubmitBtnEl.textContent = 'Zaloguj się';
+        }
+      }
+    });
+  }
+
+  if (openResetBtnEl) {
+    openResetBtnEl.addEventListener('click', showResetScreen);
+  }
+  if (backToLoginBtnEl) {
+    backToLoginBtnEl.addEventListener('click', () => showAuthScreen());
+  }
+
+  if (resetRequestFormEl) {
+    resetRequestFormEl.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (resetErrorEl) resetErrorEl.classList.add('hidden');
+      if (resetSuccessEl) resetSuccessEl.classList.add('hidden');
+
+      const loginOrEmail = resetLoginInputEl ? resetLoginInputEl.value : '';
+      if (resetRequestBtnEl) {
+        resetRequestBtnEl.disabled = true;
+        resetRequestBtnEl.textContent = 'Wysyłanie...';
+      }
+
+      try {
+        const { email } = await window.apkaAuth.requestPasswordReset(loginOrEmail);
+        pendingResetEmail = email;
+        if (resetTargetInfoEl) {
+          resetTargetInfoEl.textContent = `Wysłano wiadomość na adres: ${email}. Sprawdź skrzynkę (także SPAM).`;
+        }
+        if (resetSuccessEl) {
+          resetSuccessEl.textContent = 'Wiadomość z kodem / linkiem została wysłana.';
+          resetSuccessEl.classList.remove('hidden');
+        }
+        if (resetConfirmFormEl) resetConfirmFormEl.classList.remove('hidden');
+        if (resetCodeInputEl) resetCodeInputEl.focus();
+      } catch (err) {
+        if (resetErrorEl) {
+          resetErrorEl.textContent = err.message || 'Nie udało się wysłać wiadomości.';
+          resetErrorEl.classList.remove('hidden');
+        }
+      } finally {
+        if (resetRequestBtnEl) {
+          resetRequestBtnEl.disabled = false;
+          resetRequestBtnEl.textContent = 'Wyślij kod / link na e-mail';
+        }
+      }
+    });
+  }
+
+  if (resetConfirmFormEl) {
+    resetConfirmFormEl.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (resetErrorEl) resetErrorEl.classList.add('hidden');
+      if (resetSuccessEl) resetSuccessEl.classList.add('hidden');
+
+      const codeOrLink = resetCodeInputEl ? resetCodeInputEl.value : '';
+      const newPass = resetNewPasswordInputEl ? resetNewPasswordInputEl.value : '';
+      const confirmPass = resetConfirmPasswordInputEl ? resetConfirmPasswordInputEl.value : '';
+
+      if (newPass !== confirmPass) {
+        if (resetErrorEl) {
+          resetErrorEl.textContent = 'Hasła nie są identyczne.';
+          resetErrorEl.classList.remove('hidden');
+        }
+        return;
+      }
+
+      if (resetConfirmBtnEl) {
+        resetConfirmBtnEl.disabled = true;
+        resetConfirmBtnEl.textContent = 'Zapisywanie...';
+      }
+
+      try {
+        await window.apkaAuth.confirmPasswordReset(pendingResetEmail, codeOrLink, newPass);
+        window.apkaAuth.clearRememberedCredentials();
+        if (loginInputEl && resetLoginInputEl) loginInputEl.value = resetLoginInputEl.value.trim();
+        if (passwordInputEl) passwordInputEl.value = '';
+        if (resetCodeInputEl) resetCodeInputEl.value = '';
+        if (resetNewPasswordInputEl) resetNewPasswordInputEl.value = '';
+        if (resetConfirmPasswordInputEl) resetConfirmPasswordInputEl.value = '';
+        showAuthScreen(null, 'Hasło zostało zmienione. Możesz się teraz zalogować nowym hasłem.');
+      } catch (err) {
+        if (resetErrorEl) {
+          resetErrorEl.textContent = err.message || 'Nie udało się zmienić hasła.';
+          resetErrorEl.classList.remove('hidden');
+        }
+      } finally {
+        if (resetConfirmBtnEl) {
+          resetConfirmBtnEl.disabled = false;
+          resetConfirmBtnEl.textContent = 'Ustaw nowe hasło';
         }
       }
     });

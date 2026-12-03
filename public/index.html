@@ -19,16 +19,53 @@
 
       <form id="loginForm" class="auth-form" autocomplete="on">
         <label class="auth-field">
-          <span>Login</span>
-          <input id="loginInput" class="auth-input" type="text" name="username" autocomplete="username" placeholder="np. janek123" required />
+          <span>Login lub e-mail</span>
+          <input id="loginInput" class="auth-input" type="text" name="username" autocomplete="username" placeholder="np. Tom.nis lub jan@gmail.com" required />
         </label>
         <label class="auth-field">
           <span>Hasło</span>
           <input id="passwordInput" class="auth-input" type="password" name="password" autocomplete="current-password" placeholder="Wpisz hasło" required />
         </label>
+        <label class="auth-remember">
+          <input id="rememberMeInput" type="checkbox" checked />
+          <span>Zapamiętaj dane logowania na tym urządzeniu</span>
+        </label>
         <div id="authError" class="auth-error hidden" role="alert"></div>
+        <div id="authSuccess" class="auth-success hidden" role="status"></div>
         <button id="loginSubmitBtn" type="submit" class="btn btn-primary auth-submit">Zaloguj się</button>
+        <button id="openResetBtn" type="button" class="auth-link-btn">Nie pamiętasz hasła? Zresetuj</button>
       </form>
+
+      <div id="resetSection" class="hidden">
+        <form id="resetRequestForm" class="auth-form">
+          <label class="auth-field">
+            <span>Login lub adres e-mail</span>
+            <input id="resetLoginInput" class="auth-input" type="text" placeholder="np. Tom.nis lub jan@gmail.com" required />
+          </label>
+          <div id="resetError" class="auth-error hidden" role="alert"></div>
+          <div id="resetSuccess" class="auth-success hidden" role="status"></div>
+          <button id="resetRequestBtn" type="submit" class="btn btn-primary auth-submit">Wyślij kod / link na e-mail</button>
+        </form>
+
+        <form id="resetConfirmForm" class="auth-form hidden" style="margin-top: 14px;">
+          <p id="resetTargetInfo" class="auth-sub" style="margin: 0;"></p>
+          <label class="auth-field">
+            <span>Kod lub link z wiadomości e-mail</span>
+            <input id="resetCodeInput" class="auth-input" type="text" placeholder="Wklej kod lub cały link z e-maila" required />
+          </label>
+          <label class="auth-field">
+            <span>Nowe hasło (min. 6 znaków)</span>
+            <input id="resetNewPasswordInput" class="auth-input" type="password" autocomplete="new-password" placeholder="Minimum 6 znaków" required />
+          </label>
+          <label class="auth-field">
+            <span>Powtórz nowe hasło</span>
+            <input id="resetConfirmPasswordInput" class="auth-input" type="password" autocomplete="new-password" placeholder="Powtórz nowe hasło" required />
+          </label>
+          <button id="resetConfirmBtn" type="submit" class="btn btn-primary auth-submit">Ustaw nowe hasło</button>
+        </form>
+
+        <button id="backToLoginBtn" type="button" class="auth-link-btn" style="margin-top: 12px;">Wróć do logowania</button>
+      </div>
 
       <p class="auth-footer">Dostęp wyłącznie dla użytkowników z kontem przypisanym przez administratora.</p>
     </div>

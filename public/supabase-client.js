@@ -1,5 +1,6 @@
 (function () {
   const SESSION_KEY = 'apka_supabase_session';
+  const REMEMBER_CREDS_KEY = 'apka_remembered_credentials';
   const DEFAULT_PROGRESS = { answered: {}, lastQuestionId: 1, examHistory: [] };
   const INACTIVITY_LIMIT_MS = 48 * 60 * 60 * 1000;
   let lastTouchWrite = 0;
@@ -10,7 +11,6 @@
     return {
       url: String(cfg.SUPABASE_URL || '').replace(/\/+$/, ''),
       anonKey: String(cfg.SUPABASE_ANON_KEY || '').trim(),
-      loginDomain: String(cfg.LOGIN_DOMAIN || 'apka-instruktor.local').trim(),
       questionsBucket: String(cfg.QUESTIONS_BUCKET || 'apka-data').trim(),
       questionsPath: String(cfg.QUESTIONS_PATH || 'questions.json').replace(/^\/+/, '')
     };
@@ -23,17 +23,9 @@
     return /^https?:\/\//i.test(url);
   }
 
-  function loginToEmail(login) {
-    const clean = String(login || '').trim().toLowerCase();
-    if (!clean) return '';
-    if (clean.includes('@')) return clean;
-    const { loginDomain } = getConfig();
-    return `${clean}@${loginDomain}`;
-  }
-
-  function getSession() {
+  function readSessionFrom(storage) {
     try {
-      const raw = localStorage.getItem(SESSION_KEY);
+      const raw = storage.getItem(SESSION_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || !parsed.access_token || !parsed.user?.id) return null;
@@ -43,8 +35,24 @@
     }
   }
 
-  function saveSession(data) {
+  function getSession() {
+    return readSessionFrom(localStorage) || readSessionFrom(sessionStorage);
+  }
+
+  function getSessionStorageTarget() {
+    if (readSessionFrom(localStorage)) return localStorage;
+    if (readSessionFrom(sessionStorage)) return sessionStorage;
+    return localStorage;
+  }
+
+  function saveSession(data, remember) {
     if (!data || !data.access_token || !data.user) return null;
+    const usePersistent = typeof remember === 'boolean'
+      ? remember
+      : (getSessionStorageTarget() === localStorage);
+    const target = usePersistent ? localStorage : sessionStorage;
+    const other = usePersistent ? sessionStorage : localStorage;
+
     const expiresAt = typeof data.expires_at === 'number'
       ? data.expires_at
       : Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600);
@@ -60,9 +68,8 @@
     };
     sessionExpiredReason = null;
     lastTouchWrite = Date.now();
-    try {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    } catch {}
+    try { other.removeItem(SESSION_KEY); } catch {}
+    try { target.setItem(SESSION_KEY, JSON.stringify(session)); } catch {}
     return session;
   }
 
@@ -79,8 +86,9 @@
     if (!session) return;
     session.last_active_at = now;
     lastTouchWrite = now;
+    const target = getSessionStorageTarget();
     try {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      target.setItem(SESSION_KEY, JSON.stringify(session));
     } catch {}
   }
 
@@ -91,9 +99,33 @@
   }
 
   function clearSession() {
+    try { localStorage.removeItem(SESSION_KEY); } catch {}
+    try { sessionStorage.removeItem(SESSION_KEY); } catch {}
+  }
+
+  function saveRememberedCredentials(login, password) {
     try {
-      localStorage.removeItem(SESSION_KEY);
+      localStorage.setItem(REMEMBER_CREDS_KEY, JSON.stringify({
+        login: String(login || '').trim(),
+        password: String(password || '')
+      }));
     } catch {}
+  }
+
+  function getRememberedCredentials() {
+    try {
+      const raw = localStorage.getItem(REMEMBER_CREDS_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.login) return null;
+      return { login: String(parsed.login), password: String(parsed.password || '') };
+    } catch {
+      return null;
+    }
+  }
+
+  function clearRememberedCredentials() {
+    try { localStorage.removeItem(REMEMBER_CREDS_KEY); } catch {}
   }
 
   async function safeFetch(url, options) {
@@ -115,11 +147,35 @@
     );
   }
 
-  async function signIn(login, password) {
-    const email = loginToEmail(login);
-    if (!email || !password) {
-      throw new Error('Podaj login i hasło.');
+  async function resolveEmail(loginOrEmail, notFoundMessage) {
+    const clean = String(loginOrEmail || '').trim().toLowerCase();
+    if (!clean) return '';
+    if (clean.includes('@')) return clean;
+
+    const { url, anonKey } = getConfig();
+    const res = await safeFetch(`${url}/rest/v1/rpc/resolve_login_email`, {
+      method: 'POST',
+      headers: {
+        apikey: anonKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ p_login: clean })
+    });
+    if (!res.ok) {
+      throw new Error(`Błąd weryfikacji loginu (${res.status}).`);
     }
+    const email = await res.json();
+    if (!email || typeof email !== 'string') {
+      throw new Error(notFoundMessage || 'Nieprawidłowy login lub hasło.');
+    }
+    return email.trim().toLowerCase();
+  }
+
+  async function signIn(login, password, remember = true) {
+    if (!String(login || '').trim() || !password) {
+      throw new Error('Podaj login lub e-mail oraz hasło.');
+    }
+    const email = await resolveEmail(login, 'Nieprawidłowy login lub hasło.');
     const { url, anonKey } = getConfig();
     const res = await safeFetch(`${url}/auth/v1/token?grant_type=password`, {
       method: 'POST',
@@ -137,7 +193,113 @@
       }
       throw new Error(payload.error_description || payload.msg || `Błąd logowania (${res.status}).`);
     }
-    return saveSession(payload);
+    return saveSession(payload, remember);
+  }
+
+  async function requestPasswordReset(loginOrEmail) {
+    if (!String(loginOrEmail || '').trim()) {
+      throw new Error('Podaj swój login lub adres e-mail.');
+    }
+    const email = await resolveEmail(loginOrEmail, 'Nie znaleziono konta dla podanego loginu.');
+    const { url, anonKey } = getConfig();
+    const res = await safeFetch(`${url}/auth/v1/recover`, {
+      method: 'POST',
+      headers: {
+        apikey: anonKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email })
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      if (res.status === 429) {
+        throw new Error('Zbyt wiele prób. Odczekaj minutę i spróbuj ponownie.');
+      }
+      throw new Error(payload.msg || payload.error_description || `Nie udało się wysłać wiadomości (${res.status}).`);
+    }
+    return { email };
+  }
+
+  async function confirmPasswordReset(email, codeOrLink, newPassword) {
+    const raw = String(codeOrLink || '').trim();
+    if (!raw) throw new Error('Wklej kod lub link z wiadomości e-mail.');
+    if (!newPassword || newPassword.length < 6) {
+      throw new Error('Nowe hasło musi mieć co najmniej 6 znaków.');
+    }
+
+    const { url, anonKey } = getConfig();
+    let accessToken = null;
+
+    if (/^https?:\/\//i.test(raw) || raw.includes('token_hash=') || raw.includes('access_token=') || raw.includes('token=')) {
+      let queryParams = new URLSearchParams();
+      let hashParams = new URLSearchParams();
+      try {
+        const parsed = new URL(raw);
+        queryParams = parsed.searchParams;
+        hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+      } catch {
+        queryParams = new URLSearchParams(raw);
+      }
+
+      const directAccessToken = hashParams.get('access_token') || queryParams.get('access_token');
+      const tokenHash = queryParams.get('token_hash') || hashParams.get('token_hash');
+      const tokenParam = queryParams.get('token') || hashParams.get('token');
+
+      if (directAccessToken) {
+        accessToken = directAccessToken;
+      } else if (tokenHash) {
+        const vRes = await safeFetch(`${url}/auth/v1/verify`, {
+          method: 'POST',
+          headers: { apikey: anonKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token_hash: tokenHash, type: 'recovery' })
+        });
+        const vData = await vRes.json().catch(() => ({}));
+        if (!vRes.ok || !vData.access_token) {
+          throw new Error('Link resetujący jest nieprawidłowy lub wygasł.');
+        }
+        accessToken = vData.access_token;
+      } else if (tokenParam) {
+        const vRes = await safeFetch(`${url}/auth/v1/verify`, {
+          method: 'POST',
+          headers: { apikey: anonKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, token: tokenParam, type: 'recovery' })
+        });
+        const vData = await vRes.json().catch(() => ({}));
+        if (!vRes.ok || !vData.access_token) {
+          throw new Error('Link resetujący jest nieprawidłowy lub wygasł.');
+        }
+        accessToken = vData.access_token;
+      } else {
+        throw new Error('Wklejony link nie zawiera tokenu resetu hasła.');
+      }
+    } else {
+      const vRes = await safeFetch(`${url}/auth/v1/verify`, {
+        method: 'POST',
+        headers: { apikey: anonKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, token: raw, type: 'recovery' })
+      });
+      const vData = await vRes.json().catch(() => ({}));
+      if (!vRes.ok || !vData.access_token) {
+        throw new Error('Kod jest nieprawidłowy lub wygasł.');
+      }
+      accessToken = vData.access_token;
+    }
+
+    const updRes = await safeFetch(`${url}/auth/v1/user`, {
+      method: 'PUT',
+      headers: {
+        apikey: anonKey,
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ password: newPassword })
+    });
+    if (!updRes.ok) {
+      const uData = await updRes.json().catch(() => ({}));
+      throw new Error(uData.msg || uData.error_description || `Nie udało się zmienić hasła (${updRes.status}).`);
+    }
+
+    clearSession();
   }
 
   async function refreshSession() {
@@ -290,7 +452,12 @@
     isConfigured,
     getSession,
     clearSession,
+    saveRememberedCredentials,
+    getRememberedCredentials,
+    clearRememberedCredentials,
     signIn,
+    requestPasswordReset,
+    confirmPasswordReset,
     signOut,
     ensureValidSession,
     touchActivity,

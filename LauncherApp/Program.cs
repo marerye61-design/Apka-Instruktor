@@ -19,7 +19,7 @@ internal static class Program
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Apka-Instruktor");
-    private static readonly Version CurrentVersion = new(1, 0, 1);
+    private static readonly Version CurrentVersion = new(1, 0, 2);
     private const string GithubLatestReleaseUrl =
         "https://api.github.com/repos/marerye61-design/Apka-Instruktor/releases/latest";
 
@@ -122,6 +122,7 @@ internal static class Program
             string cmdPath = Path.Combine(Path.GetTempPath(), "apka_update.cmd");
             int pid = Environment.ProcessId;
             string script = $@"@echo off
+chcp 65001 >NUL
 :waitloop
 tasklist /FI ""PID eq {pid}"" 2>NUL | find ""{pid}"" >NUL
 if not errorlevel 1 (
@@ -133,7 +134,7 @@ start """" ""{currentExe}""
 del /q ""{tempExe}"" >NUL 2>&1
 del /q ""%~f0"" >NUL 2>&1
 ";
-            await File.WriteAllTextAsync(cmdPath, script, Encoding.ASCII);
+            await File.WriteAllTextAsync(cmdPath, script, new UTF8Encoding(false));
 
             Process.Start(new ProcessStartInfo
             {

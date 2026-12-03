@@ -45,7 +45,10 @@ begin
   insert into public.profiles (id, login)
   values (
     new.id,
-    split_part(coalesce(new.email, new.id::text), '@', 1)
+    coalesce(
+      nullif(trim(new.raw_user_meta_data->>'login'), ''),
+      split_part(coalesce(new.email, new.id::text), '@', 1)
+    )
   )
   on conflict (id) do nothing;
   return new;
@@ -108,3 +111,20 @@ create policy "Active users can read apka-data"
 grant usage on schema public to anon, authenticated;
 grant select on public.profiles to authenticated;
 grant select, insert, update on public.user_progress to authenticated;
+
+-- 8. Rozwiązywanie krótkiego loginu na przypisany adres e-mail (do logowania i resetu hasła)
+create or replace function public.resolve_login_email(p_login text)
+returns text
+language sql
+security definer
+stable
+set search_path = public, auth
+as $$
+  select u.email
+  from public.profiles p
+  join auth.users u on u.id = p.id
+  where lower(p.login) = lower(trim(p_login))
+  limit 1;
+$$;
+
+grant execute on function public.resolve_login_email(text) to anon, authenticated;
