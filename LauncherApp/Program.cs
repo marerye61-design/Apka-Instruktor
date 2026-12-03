@@ -19,7 +19,7 @@ internal static class Program
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Apka-Instruktor");
-    private static readonly Version CurrentVersion = new(1, 0, 2);
+    private static readonly Version CurrentVersion = new(1, 0, 3);
     private const string GithubLatestReleaseUrl =
         "https://api.github.com/repos/marerye61-design/Apka-Instruktor/releases/latest";
 
@@ -105,6 +105,41 @@ internal static class Program
     private static async Task DownloadAndApplyUpdateAsync(Form form, string downloadUrl, Version remoteVersion)
     {
         string origTitle = form.Text;
+        using var progressForm = new Form
+        {
+            Text = $"Aktualizacja v{remoteVersion}",
+            Width = 420,
+            Height = 140,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            ControlBox = false,
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = Color.FromArgb(19, 29, 49),
+            ForeColor = Color.FromArgb(248, 250, 252)
+        };
+        var statusLabel = new Label
+        {
+            Text = "Łączenie z serwerem...",
+            Left = 20,
+            Top = 20,
+            Width = 365,
+            Height = 24
+        };
+        var progressBar = new ProgressBar
+        {
+            Left = 20,
+            Top = 54,
+            Width = 365,
+            Height = 24,
+            Minimum = 0,
+            Maximum = 100,
+            Style = ProgressBarStyle.Marquee
+        };
+        progressForm.Controls.Add(statusLabel);
+        progressForm.Controls.Add(progressBar);
+        progressForm.Show(form);
+
         try
         {
             form.Text = $"Pobieranie aktualizacji v{remoteVersion}...";
@@ -112,9 +147,36 @@ internal static class Program
             using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) })
             {
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Apka-Instruktor-Updater/1.0");
-                byte[] bytes = await client.GetByteArrayAsync(downloadUrl);
-                await File.WriteAllBytesAsync(tempExe, bytes);
+                using var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
+                resp.EnsureSuccessStatusCode();
+                long? totalBytes = resp.Content.Headers.ContentLength;
+                await using var inStream = await resp.Content.ReadAsStreamAsync();
+                await using var outStream = new FileStream(tempExe, FileMode.Create, FileAccess.Write, FileShare.None, 16384, true);
+
+                byte[] buffer = new byte[16384];
+                long downloaded = 0;
+                int read;
+                while ((read = await inStream.ReadAsync(buffer)) > 0)
+                {
+                    await outStream.WriteAsync(buffer.AsMemory(0, read));
+                    downloaded += read;
+                    if (totalBytes.HasValue && totalBytes.Value > 0)
+                    {
+                        int pct = (int)Math.Min(100, (downloaded * 100L) / totalBytes.Value);
+                        progressBar.Style = ProgressBarStyle.Continuous;
+                        progressBar.Value = pct;
+                        statusLabel.Text = $"Pobieranie aktualizacji v{remoteVersion}... {pct}% ({downloaded / 1048576.0:F1} / {totalBytes.Value / 1048576.0:F1} MB)";
+                    }
+                    else
+                    {
+                        statusLabel.Text = $"Pobieranie aktualizacji v{remoteVersion}... {downloaded / 1048576.0:F1} MB";
+                    }
+                }
             }
+
+            statusLabel.Text = "Instalowanie aktualizacji i restartowanie aplikacji...";
+            progressBar.Style = ProgressBarStyle.Continuous;
+            progressBar.Value = 100;
 
             string? currentExe = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(currentExe)) return;
@@ -143,10 +205,12 @@ del /q ""%~f0"" >NUL 2>&1
                 CreateNoWindow = true,
                 UseShellExecute = false
             });
+            progressForm.Close();
             Application.Exit();
         }
         catch (Exception ex)
         {
+            progressForm.Close();
             form.Text = origTitle;
             MessageBox.Show(form, $"Nie udało się zaktualizować aplikacji: {ex.Message}", "Błąd aktualizacji", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
