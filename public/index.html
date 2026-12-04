@@ -67,7 +67,7 @@
         <button id="backToLoginBtn" type="button" class="auth-link-btn" style="margin-top: 12px;">Wróć do logowania</button>
       </div>
 
-      <p class="auth-footer">Dostęp wyłącznie dla użytkowników z kontem przypisanym przez administratora. • Wersja 1.0.10</p>
+      <p class="auth-footer">Dostęp wyłącznie dla użytkowników z kontem przypisanym przez administratora. • Wersja 1.0.11</p>
     </div>
   </div>
 
@@ -75,40 +75,115 @@
     <header class="topbar">
       <div class="brand" id="brandHome" role="button" tabindex="0" title="Wróć do menu głównego">
         <div class="brand-badge">B</div>
-        <div>
+        <div class="brand-text">
           <div class="brand-title">Instruktor Kat. B</div>
-          <div class="brand-sub">Baza Pytań PoRD • 825 pytań (stan prawny 2026) • v1.0.10</div>
+          <div class="brand-sub">PoRD 2026 • 825 pytań</div>
         </div>
       </div>
 
       <nav class="topnav" aria-label="Nawigacja główna">
-        <button class="nav-btn active" data-view="home">Menu główne</button>
-        <button class="nav-btn" data-view="study">Tryb nauki</button>
-        <button class="nav-btn" data-view="exam">Egzamin państwowy</button>
-        <button class="nav-btn" data-view="browse">Katalog i wyszukiwarka</button>
-        <button class="nav-btn" data-view="favorites">★ Ulubione</button>
-        <button id="adminNavBtn" class="nav-btn hidden" data-view="admin">Panel Admina</button>
+        <button class="nav-btn active" data-view="home">🏠 Start</button>
+        <button class="nav-btn" data-view="study">📖 Nauka</button>
+        <button class="nav-btn" data-view="exam">🎓 Egzamin</button>
+        <button class="nav-btn" data-view="browse">🔍 Baza</button>
       </nav>
 
-      <div class="topbar-controls" aria-label="Ustawienia czytelności">
-        <div class="segmented" role="group" aria-label="Rozmiar tekstu">
-          <button class="seg-btn active" data-font-size="normal" title="Normalny rozmiar tekstu">A</button>
-          <button class="seg-btn" data-font-size="large" title="Duży rozmiar tekstu">A+</button>
-          <button class="seg-btn" data-font-size="xlarge" title="Bardzo duży rozmiar tekstu">A++</button>
-        </div>
-        <button id="themeToggleBtn" class="btn btn-secondary btn-sm theme-btn" title="Przełącz motyw jasny / ciemny">
-          ☀️ Jasny
-        </button>
-        <button id="checkUpdateBtn" class="btn btn-secondary btn-sm" title="Sprawdź dostępność aktualizacji">Aktualizacje</button>
-        <span id="userBadge" class="user-pill hidden"></span>
-        <button id="changePasswordBtn" class="btn btn-secondary btn-sm hidden" title="Zmień hasło">Zmień hasło</button>
-        <button id="logoutBtn" class="btn btn-secondary btn-sm hidden" title="Wyloguj się">Wyloguj</button>
-      </div>
+      <button id="settingsBtn" class="settings-trigger" type="button" title="Ustawienia i konto" aria-label="Ustawienia i konto">
+        <span id="userAvatar" class="user-avatar">U</span>
+        <span id="userBadge" class="user-name-label hidden"></span>
+        <span class="settings-gear" aria-hidden="true">⚙️</span>
+      </button>
     </header>
 
     <main id="mainContent" class="main-content">
       <div class="loading-box">Ładowanie bazy 825 pytań...</div>
     </main>
+
+    <nav id="mobileBottomNav" class="bottom-nav" aria-label="Nawigacja mobilna">
+      <button class="nav-btn active" data-view="home">
+        <span class="bottom-nav-icon" aria-hidden="true">🏠</span>
+        <span>Start</span>
+      </button>
+      <button class="nav-btn" data-view="study">
+        <span class="bottom-nav-icon" aria-hidden="true">📖</span>
+        <span>Nauka</span>
+      </button>
+      <button class="nav-btn" data-view="exam">
+        <span class="bottom-nav-icon" aria-hidden="true">🎓</span>
+        <span>Egzamin</span>
+      </button>
+      <button class="nav-btn" data-view="browse">
+        <span class="bottom-nav-icon" aria-hidden="true">🔍</span>
+        <span>Baza</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal ustawień i konta -->
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-backdrop" id="settingsModalBackdrop"></div>
+    <div class="modal-content modal-content-sm settings-modal-content">
+      <div class="modal-header">
+        <div>
+          <div id="settingsModalTitle" class="modal-title">Ustawienia i konto</div>
+          <div id="settingsUserName" class="settings-user-sub"></div>
+        </div>
+        <button id="settingsModalCloseBtn" class="btn btn-secondary btn-sm" type="button">✕ Zamknij</button>
+      </div>
+      <div class="settings-modal-body">
+        <div class="settings-section">
+          <div class="settings-section-title">Wygląd i czytelność</div>
+          <div class="settings-row">
+            <span>Rozmiar tekstu</span>
+            <div class="segmented" role="group" aria-label="Rozmiar tekstu">
+              <button class="seg-btn active" data-font-size="normal" type="button" title="Normalny rozmiar tekstu">A</button>
+              <button class="seg-btn" data-font-size="large" type="button" title="Duży rozmiar tekstu">A+</button>
+              <button class="seg-btn" data-font-size="xlarge" type="button" title="Bardzo duży rozmiar tekstu">A++</button>
+            </div>
+          </div>
+          <div class="settings-row">
+            <span>Motyw aplikacji</span>
+            <div class="segmented" role="group" aria-label="Motyw aplikacji">
+              <button class="theme-seg-btn active" data-theme-opt="dark" type="button">🌙 Ciemny</button>
+              <button class="theme-seg-btn" data-theme-opt="light" type="button">☀️ Jasny</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-section-title">Konto i aplikacja</div>
+          <div class="settings-actions-list">
+            <button id="changePasswordBtn" class="settings-action-btn" type="button">
+              <span>🔑 Zmień hasło</span>
+              <span class="muted-text">→</span>
+            </button>
+            <button id="checkUpdateBtn" class="settings-action-btn" type="button">
+              <span>🔄 Sprawdź aktualizacje</span>
+              <span class="muted-text">v1.0.11</span>
+            </button>
+            <button id="adminNavBtn" class="settings-action-btn hidden" type="button">
+              <span>🛡️ Panel Admina</span>
+              <span class="badge badge-primary">Admin</span>
+            </button>
+            <button id="logoutBtn" class="settings-action-btn" type="button">
+              <span>🚪 Wyloguj się</span>
+              <span class="muted-text">→</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <button id="resetProgressBtn" class="settings-danger-btn" type="button">
+            <span>🗑️ Resetuj postępy nauki</span>
+            <span>Ostrożnie</span>
+          </button>
+        </div>
+
+        <div class="settings-footer-info">
+          Baza 825 pytań (stan prawny 2026) • v1.0.11
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Modal powiększenia grafiki -->

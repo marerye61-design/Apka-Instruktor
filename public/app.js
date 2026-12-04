@@ -10,7 +10,8 @@ const state = {
     favorites: []
   },
   isAdmin: false,
-  view: 'home', // 'home' | 'study' | 'exam' | 'browse' | 'favorites' | 'admin'
+  view: 'home', // 'home' | 'study' | 'exam' | 'browse' | 'admin'
+  categoryOrder: 'sequential', // 'sequential' | 'random'
   study: {
     filter: 'ALL', // 'ALL' | 'UNSEEN' | 'MISTAKES' | 'WITH_IMAGES' | 'CATEGORY'
     category: null,
@@ -34,6 +35,7 @@ const state = {
   browse: {
     query: '',
     category: 'ALL',
+    filter: 'ALL', // 'ALL' | 'FAVORITES' | 'MISTAKES' | 'WITH_IMAGES'
     onlyImages: false,
     limit: 60
   }
@@ -64,6 +66,13 @@ const resetErrorEl = document.getElementById('resetError');
 const resetSuccessEl = document.getElementById('resetSuccess');
 const backToLoginBtnEl = document.getElementById('backToLoginBtn');
 const userBadgeEl = document.getElementById('userBadge');
+const userAvatarEl = document.getElementById('userAvatar');
+const settingsBtnEl = document.getElementById('settingsBtn');
+const settingsModalEl = document.getElementById('settingsModal');
+const settingsModalBackdropEl = document.getElementById('settingsModalBackdrop');
+const settingsModalCloseBtnEl = document.getElementById('settingsModalCloseBtn');
+const settingsUserNameEl = document.getElementById('settingsUserName');
+const resetProgressBtnEl = document.getElementById('resetProgressBtn');
 const adminNavBtnEl = document.getElementById('adminNavBtn');
 const checkUpdateBtnEl = document.getElementById('checkUpdateBtn');
 const changePasswordBtnEl = document.getElementById('changePasswordBtn');
@@ -89,10 +98,9 @@ function applyAppearance(theme, fontSize) {
   document.documentElement.setAttribute('data-theme', t);
   document.documentElement.setAttribute('data-font', f);
 
-  const themeBtn = document.getElementById('themeToggleBtn');
-  if (themeBtn) {
-    themeBtn.textContent = t === 'dark' ? '☀️ Jasny' : '🌙 Ciemny';
-  }
+  document.querySelectorAll('.theme-seg-btn[data-theme-opt]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.themeOpt === t);
+  });
   document.querySelectorAll('.seg-btn[data-font-size]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.fontSize === f);
   });
@@ -112,14 +120,12 @@ function initAppearance() {
   } catch {}
   applyAppearance(savedTheme, savedFont);
 
-  const themeBtn = document.getElementById('themeToggleBtn');
-  if (themeBtn) {
-    themeBtn.addEventListener('click', () => {
-      const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  document.querySelectorAll('.theme-seg-btn[data-theme-opt]').forEach(btn => {
+    btn.addEventListener('click', () => {
       const f = document.documentElement.getAttribute('data-font') || 'normal';
-      applyAppearance(cur === 'dark' ? 'light' : 'dark', f);
+      applyAppearance(btn.dataset.themeOpt, f);
     });
-  }
+  });
 
   document.querySelectorAll('.seg-btn[data-font-size]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -127,6 +133,14 @@ function initAppearance() {
       applyAppearance(cur, btn.dataset.fontSize);
     });
   });
+}
+
+function openSettingsModal() {
+  if (settingsModalEl) settingsModalEl.classList.remove('hidden');
+}
+
+function closeSettingsModal() {
+  if (settingsModalEl) settingsModalEl.classList.add('hidden');
 }
 
 function showAuthScreen(errorMessage, successMessage) {
@@ -138,10 +152,13 @@ function showAuthScreen(errorMessage, successMessage) {
     userBadgeEl.textContent = '';
     userBadgeEl.classList.add('hidden');
   }
+  if (userAvatarEl) userAvatarEl.textContent = 'U';
+  if (settingsUserNameEl) settingsUserNameEl.textContent = '';
   if (adminNavBtnEl) adminNavBtnEl.classList.add('hidden');
   if (changePasswordBtnEl) changePasswordBtnEl.classList.add('hidden');
   if (logoutBtnEl) logoutBtnEl.classList.add('hidden');
   if (passwordModalEl) passwordModalEl.classList.add('hidden');
+  closeSettingsModal();
 
   if (authErrorEl) {
     if (errorMessage) {
@@ -186,11 +203,18 @@ function showResetScreen() {
 }
 
 function showAppShell(loginName) {
+  const displayName = loginName || 'Użytkownik';
   if (authScreenEl) authScreenEl.classList.add('hidden');
   if (appShellEl) appShellEl.classList.remove('hidden');
   if (userBadgeEl) {
-    userBadgeEl.textContent = loginName || 'Użytkownik';
+    userBadgeEl.textContent = displayName;
     userBadgeEl.classList.remove('hidden');
+  }
+  if (userAvatarEl) {
+    userAvatarEl.textContent = displayName.charAt(0).toUpperCase() || 'U';
+  }
+  if (settingsUserNameEl) {
+    settingsUserNameEl.textContent = `Zalogowano jako ${displayName}`;
   }
   if (adminNavBtnEl) adminNavBtnEl.classList.toggle('hidden', !state.isAdmin);
   if (changePasswordBtnEl) changePasswordBtnEl.classList.remove('hidden');
@@ -285,12 +309,47 @@ async function loadAuthenticatedApp() {
 async function init() {
   initAppearance();
 
+  if (settingsBtnEl) {
+    settingsBtnEl.addEventListener('click', openSettingsModal);
+  }
+  if (settingsModalBackdropEl) {
+    settingsModalBackdropEl.addEventListener('click', closeSettingsModal);
+  }
+  if (settingsModalCloseBtnEl) {
+    settingsModalCloseBtnEl.addEventListener('click', closeSettingsModal);
+  }
+  if (adminNavBtnEl) {
+    adminNavBtnEl.addEventListener('click', () => {
+      closeSettingsModal();
+      setView('admin');
+    });
+  }
+  if (resetProgressBtnEl) {
+    resetProgressBtnEl.addEventListener('click', () => {
+      if (confirm('Czy na pewno chcesz zresetować cały postęp nauki?')) {
+        state.progress = {
+          answered: {},
+          lastQuestionId: 1,
+          examHistory: state.progress.examHistory,
+          favorites: state.progress.favorites || []
+        };
+        saveProgress();
+        closeSettingsModal();
+        render();
+      }
+    });
+  }
+
   if (logoutBtnEl) {
-    logoutBtnEl.addEventListener('click', () => handleLogout());
+    logoutBtnEl.addEventListener('click', () => {
+      closeSettingsModal();
+      handleLogout();
+    });
   }
 
   if (checkUpdateBtnEl) {
     checkUpdateBtnEl.addEventListener('click', () => {
+      closeSettingsModal();
       if (window.ApkaNative && typeof window.ApkaNative.checkForUpdatesManual === 'function') {
         window.ApkaNative.checkForUpdatesManual();
       } else if (window.chrome?.webview && typeof window.chrome.webview.postMessage === 'function') {
@@ -304,6 +363,7 @@ async function init() {
   };
   if (changePasswordBtnEl) {
     changePasswordBtnEl.addEventListener('click', () => {
+      closeSettingsModal();
       if (changePasswordErrorEl) changePasswordErrorEl.classList.add('hidden');
       if (changePasswordSuccessEl) changePasswordSuccessEl.classList.add('hidden');
       if (newPasswordInputEl) newPasswordInputEl.value = '';
@@ -542,9 +602,10 @@ function evaluateAnswer(q, selectedSet) {
 function setView(view) {
   window.apkaAuth.touchActivity();
   state.view = view;
-  document.querySelectorAll('.nav-btn').forEach(btn => {
+  document.querySelectorAll('.nav-btn[data-view]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
+  window.scrollTo(0, 0);
   render();
 }
 
@@ -552,7 +613,7 @@ function bindGlobalEvents() {
   if (globalEventsBound) return;
   globalEventsBound = true;
   document.getElementById('brandHome').addEventListener('click', () => setView('home'));
-  document.querySelectorAll('.nav-btn').forEach(btn => {
+  document.querySelectorAll('.nav-btn[data-view]').forEach(btn => {
     btn.addEventListener('click', () => {
       const v = btn.dataset.view;
       if (v === 'study' && state.study.pool.length === 0) {
@@ -582,6 +643,10 @@ function bindGlobalEvents() {
 
   // Keyboard shortcuts
   document.addEventListener('keydown', e => {
+    if (settingsModalEl && !settingsModalEl.classList.contains('hidden')) {
+      if (e.key === 'Escape') closeSettingsModal();
+      return;
+    }
     if (passwordModalEl && !passwordModalEl.classList.contains('hidden')) {
       if (e.key === 'Escape') passwordModalEl.classList.add('hidden');
       return;
@@ -1007,102 +1072,88 @@ function renderCategoryGrid() {
   `;
 
   container.querySelectorAll('.cat-item').forEach(el => {
-    el.addEventListener('click', () => startStudy('CATEGORY', el.dataset.cat));
+    el.addEventListener('click', () => startStudy('CATEGORY', el.dataset.cat, null, state.categoryOrder === 'random'));
   });
 }
 
 function renderHome() {
   const st = getStats();
   const pct = st.total ? Math.round((st.answeredCount / st.total) * 100) : 0;
+  const favCount = (state.progress.favorites || []).length;
 
   mainEl.innerHTML = `
-    <div class="grid-2">
-      <div class="card">
-        <h2>Twój postęp nauki</h2>
-        <div class="muted-text">Baza ${st.total} pytań na instruktora kat. B + wyjaśnienia PoRD/UoKP</div>
-        <div class="progress-bar" style="margin: 14px 0 8px">
+    <div class="home-hero-grid">
+      <div class="card home-progress-card">
+        <div class="home-card-header">
+          <h2>Twój postęp nauki</h2>
+          <span class="badge badge-primary">${st.answeredCount} / ${st.total} (${pct}%)</span>
+        </div>
+        <div class="progress-bar" style="margin: 12px 0">
           <div class="progress-fill" style="width:${pct}%"></div>
         </div>
-        <div class="muted-text">Ukończono: <strong>${st.answeredCount} / ${st.total}</strong> (${pct}%)</div>
         <div class="stat-row">
           <div class="stat-pill"><div class="val val-success">${st.correctCount}</div><div class="lbl">Poprawne</div></div>
           <div class="stat-pill"><div class="val val-danger">${st.mistakeCount}</div><div class="lbl">Błędne</div></div>
-          <div class="stat-pill"><div class="val">${st.unseenCount}</div><div class="lbl">Nierozwiązane</div></div>
+          <div class="stat-pill"><div class="val">${st.unseenCount}</div><div class="lbl">Pozostało</div></div>
         </div>
-        <div class="toolbar-group" style="margin-top:14px">
-          <button class="btn btn-primary" id="btnContinue">Kontynuuj od pytania nr ${state.progress.lastQuestionId}</button>
-          <button class="btn btn-secondary" id="btnResetProgress">Resetuj postępy</button>
-        </div>
+        <button class="btn btn-primary home-cta-btn" id="btnContinue">▶ Kontynuuj od pytania nr ${state.progress.lastQuestionId}</button>
       </div>
 
-      <div class="card">
-        <h2>Symulacja Egzaminu Państwowego (Kat. B)</h2>
-        <p class="muted-text" style="margin: 6px 0 14px">
-          Oficjalne zasady komisji: <strong>20 pytań</strong> wielokrotnego wyboru
-          (7×3 pkt, 6×2 pkt, 7×1 pkt). Czas: <strong>30 minut</strong>.
-          Próg zaliczenia: <strong>34 / 40 pkt</strong>.
-        </p>
-        <button class="btn btn-success" id="btnStartExam">Rozpocznij nowy egzamin (20 pytań)</button>
-        ${state.progress.examHistory.length > 0 ? `
-          <div style="margin-top:18px">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
-              <div style="font-size:13.5px; font-weight:700">Ostatnie podejścia (kliknij, aby zobaczyć odpowiedzi):</div>
-              <button class="btn btn-secondary btn-sm" id="btnViewAllHistory">Wszystkie testy (${state.progress.examHistory.length}) →</button>
-            </div>
-            <div class="history-list">
-              ${renderHistoryListHtml(state.progress.examHistory, 5)}
-            </div>
+      <div class="card home-exam-card">
+        <div>
+          <div class="home-exam-title">🎓 Egzamin państwowy</div>
+          <p class="muted-text" style="margin: 6px 0 0">
+            <strong>20 pytań</strong> · <strong>30 minut</strong> · próg <strong>34 / 40 pkt</strong>. Pełna symulacja komisji oraz historia podejść.
+          </p>
+        </div>
+        <button class="btn btn-success home-cta-btn" id="btnGoExam">Przejdź do egzaminu →</button>
+      </div>
+    </div>
+
+    <div class="section-gap">
+      <div class="section-label">Szybka powtórka</div>
+      <div class="quick-grid">
+        <button class="quick-card quick-mistakes" data-quick="MISTAKES">
+          <div class="quick-card-top">
+            <span class="quick-title val-danger">✕ Błędne</span>
+            <span class="quick-count">${st.mistakeCount}</span>
           </div>
-        ` : ''}
-      </div>
-    </div>
-
-    <div class="card section-gap">
-      <h3>Szybkie tryby powtórkowe</h3>
-      <div class="grid-4">
-        <button class="mode-card" data-filter="ALL">
-          <div class="mode-title">Wszystkie pytania (${st.total})</div>
-          <div class="mode-desc">Pełna baza pytań kat. B po kolei</div>
+          <div class="quick-desc">Powtórz pomyłki</div>
         </button>
-        <button class="mode-card" data-filter="UNSEEN">
-          <div class="mode-title">Nierozwiązane (${st.unseenCount})</div>
-          <div class="mode-desc">Tylko pytania, których jeszcze nie robiłeś</div>
+        <button class="quick-card" data-quick="FAVORITES">
+          <div class="quick-card-top">
+            <span class="quick-title val-warning">★ Ulubione</span>
+            <span class="quick-count">${favCount}</span>
+          </div>
+          <div class="quick-desc">Zapisane gwiazdką</div>
         </button>
-        <button class="mode-card mode-mistakes" data-filter="MISTAKES">
-          <div class="mode-title">Błędne do poprawy (${st.mistakeCount})</div>
-          <div class="mode-desc">Powtórz pytania z błędnymi odpowiedziami</div>
+        <button class="quick-card" data-quick="RANDOM">
+          <div class="quick-card-top">
+            <span class="quick-title quick-primary">🔀 Losuj</span>
+            <span class="quick-count">${st.total}</span>
+          </div>
+          <div class="quick-desc">Losowa kolejność</div>
         </button>
-        <button class="mode-card" data-filter="WITH_IMAGES">
-          <div class="mode-title">Ze znakami / grafiką (${st.withImageCount})</div>
-          <div class="mode-desc">Pytania zawierające ilustracje i znaki</div>
+        <button class="quick-card" data-quick="WITH_IMAGES">
+          <div class="quick-card-top">
+            <span class="quick-title">🖼️ Z grafiką</span>
+            <span class="quick-count">${st.withImageCount}</span>
+          </div>
+          <div class="quick-desc">Znaki i sytuacje</div>
         </button>
-      </div>
-    </div>
-
-    <div class="card section-gap">
-      <h3>Losowanie pytań według kategorii</h3>
-      <p class="muted-text" style="margin: 0 0 12px">
-        Wybierz dział (lub całą bazę) oraz opcjonalny filtr, aby ćwiczyć w losowej kolejności.
-      </p>
-      <div class="toolbar-group">
-        <select id="randomCatSelect" style="flex:1; min-width:260px">
-          <option value="ALL">Wszystkie kategorie (${st.total} pytań)</option>
-          ${state.categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)} (${c.count})</option>`).join('')}
-        </select>
-        <select id="randomSubFilter">
-          <option value="ALL">Wszystkie z kategorii</option>
-          <option value="UNSEEN">Tylko nierozwiązane</option>
-          <option value="MISTAKES">Tylko błędne</option>
-          <option value="WITH_IMAGES">Tylko z grafiką</option>
-        </select>
-        <button class="btn btn-primary" id="btnRandomDraw">Losuj pytanie</button>
       </div>
     </div>
 
     <div class="card section-gap">
       <div class="cat-header-row">
-        <h3 style="margin:0">Ćwicz według działu (${state.categories.length} działów)</h3>
-        <input type="text" id="catFilterInput" value="${escapeHtml(state.categoryFilter)}" placeholder="Filtruj działy..." style="min-width:240px" />
+        <div class="cat-title-group">
+          <h3 style="margin:0">Ćwicz według działu (${state.categories.length})</h3>
+          <div class="segmented" role="group" aria-label="Kolejność pytań w dziale">
+            <button type="button" class="seg-btn ${state.categoryOrder === 'sequential' ? 'active' : ''}" id="btnCatOrderSeq">Po kolei</button>
+            <button type="button" class="seg-btn ${state.categoryOrder === 'random' ? 'active' : ''}" id="btnCatOrderRnd">🔀 Losowo</button>
+          </div>
+        </div>
+        <input type="text" id="catFilterInput" value="${escapeHtml(state.categoryFilter)}" placeholder="Filtruj działy..." style="min-width:200px" />
       </div>
       <div id="categoryListWrap"></div>
     </div>
@@ -1115,41 +1166,29 @@ function renderHome() {
     renderCategoryGrid();
   });
 
+  document.getElementById('btnCatOrderSeq').addEventListener('click', () => {
+    state.categoryOrder = 'sequential';
+    renderHome();
+  });
+  document.getElementById('btnCatOrderRnd').addEventListener('click', () => {
+    state.categoryOrder = 'random';
+    renderHome();
+  });
+
   document.getElementById('btnContinue').addEventListener('click', () => {
     startStudy('ALL', null, state.progress.lastQuestionId);
   });
 
-  document.getElementById('btnResetProgress').addEventListener('click', () => {
-    if (confirm('Czy na pewno chcesz zresetować cały postęp nauki?')) {
-      state.progress = { answered: {}, lastQuestionId: 1, examHistory: state.progress.examHistory };
-      saveProgress();
-      render();
-    }
+  document.getElementById('btnGoExam').addEventListener('click', () => {
+    setView('exam');
   });
 
-  document.getElementById('btnStartExam').addEventListener('click', startExam);
-
-  const btnViewAllHistory = document.getElementById('btnViewAllHistory');
-  if (btnViewAllHistory) {
-    btnViewAllHistory.addEventListener('click', () => {
-      state.exam.active = false;
-      state.exam.finished = false;
-      state.exam.isArchive = false;
-      setView('exam');
+  mainEl.querySelectorAll('.quick-card').forEach(el => {
+    el.addEventListener('click', () => {
+      const mode = el.dataset.quick;
+      if (mode === 'RANDOM') startRandomStudy('ALL', 'ALL');
+      else startStudy(mode);
     });
-  }
-  mainEl.querySelectorAll('.history-item[data-history-idx]').forEach(el => {
-    el.addEventListener('click', () => openHistoryExam(Number(el.dataset.historyIdx)));
-  });
-
-  document.getElementById('btnRandomDraw').addEventListener('click', () => {
-    const cat = document.getElementById('randomCatSelect').value;
-    const sub = document.getElementById('randomSubFilter').value;
-    startRandomStudy(cat, sub);
-  });
-
-  mainEl.querySelectorAll('.mode-card').forEach(el => {
-    el.addEventListener('click', () => startStudy(el.dataset.filter));
   });
 }
 
@@ -1179,18 +1218,17 @@ function renderStudy() {
   mainEl.innerHTML = `
     <div class="study-toolbar">
       <div class="toolbar-group">
-        <button class="btn btn-secondary btn-sm" id="btnStudyHome">← Menu</button>
-        <span class="badge badge-primary">${escapeHtml(filterLabel)}</span>
-        <span class="badge">Pytanie ${state.study.index + 1} z ${pool.length}</span>
+        ${state.study.filter !== 'ALL' ? `<span class="badge badge-primary">${escapeHtml(filterLabel)}</span>` : ''}
+        <span class="badge">Pyt. ${state.study.index + 1} / ${pool.length}</span>
         <span class="badge">Nr ${q.id}</span>
-        <button class="fav-btn ${favActive ? 'active' : ''}" id="btnStudyFav" title="Dodaj lub usuń z ulubionych">${favActive ? '★ W ulubionych' : '☆ Do ulubionych'}</button>
+        <button class="fav-btn ${favActive ? 'active' : ''}" id="btnStudyFav" title="Dodaj lub usuń z ulubionych">${favActive ? '★ Ulubione' : '☆ Zapisz'}</button>
       </div>
       <div class="toolbar-group">
         <form class="jump-form" id="jumpForm">
-          <input type="number" id="jumpInput" min="1" max="${state.questions.length}" placeholder="Nr (1–${state.questions.length})" style="width:135px" />
-          <button type="submit" class="btn btn-secondary btn-sm">Przejdź</button>
+          <input type="number" id="jumpInput" min="1" max="${state.questions.length}" placeholder="Nr (1–${state.questions.length})" style="width:110px" />
+          <button type="submit" class="btn btn-secondary btn-sm"># Skocz</button>
         </form>
-        <button class="btn btn-primary btn-sm" id="btnStudyRandom" title="Wylosuj inne pytanie z bieżącej puli">Losuj</button>
+        <button class="btn btn-primary btn-sm" id="btnStudyRandom" title="Wylosuj inne pytanie z bieżącej puli">🔀 Losuj</button>
       </div>
     </div>
 
@@ -1214,10 +1252,12 @@ function renderStudy() {
           <div class="question-text">${escapeHtml(q.question)}</div>
           <div class="shortcuts-hint">
             <span>Zaznacz wszystkie poprawne odpowiedzi</span>
-            <span>•</span>
-            <span><kbd>A</kbd> <kbd>B</kbd> <kbd>C</kbd> lub <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> wybór</span>
-            <span><kbd>Enter</kbd> sprawdź / dalej</span>
-            <span><kbd>←</kbd> <kbd>→</kbd> nawigacja</span>
+            <span class="kbd-hints">
+              <span>•</span>
+              <span><kbd>A</kbd> <kbd>B</kbd> <kbd>C</kbd> wybór</span>
+              <span><kbd>Enter</kbd> sprawdź / dalej</span>
+              <span><kbd>←</kbd> <kbd>→</kbd> nawigacja</span>
+            </span>
           </div>
 
           ${state.study.checked ? `
@@ -1294,11 +1334,10 @@ function renderStudy() {
     </div>
   `;
 
-  document.getElementById('btnStudyHome').addEventListener('click', () => setView('home'));
   document.getElementById('btnStudyFav').addEventListener('click', e => {
     const nowFav = toggleFavorite(q.id);
     e.currentTarget.classList.toggle('active', nowFav);
-    e.currentTarget.textContent = nowFav ? '★ W ulubionych' : '☆ Do ulubionych';
+    e.currentTarget.textContent = nowFav ? '★ Ulubione' : '☆ Zapisz';
   });
   document.getElementById('btnStudyRandom').addEventListener('click', pickRandomInStudy);
   if (q.imageFile) {
@@ -1541,15 +1580,14 @@ function renderExam() {
   });
 }
 
-function updateBrowseResults() {
-  const wrap = document.getElementById('browseResultsWrap');
-  const countEl = document.getElementById('browseCount');
-  if (!wrap) return;
-
+function getBrowseFilteredQuestions() {
   const qLower = state.browse.query.trim().toLowerCase();
-  const filtered = state.questions.filter(q => {
+  const favSet = new Set(state.progress.favorites || []);
+  return state.questions.filter(q => {
     if (state.browse.category !== 'ALL' && (q.category || 'Inne') !== state.browse.category) return false;
-    if (state.browse.onlyImages && !q.imageFile) return false;
+    if (state.browse.filter === 'FAVORITES' && !favSet.has(q.id)) return false;
+    if (state.browse.filter === 'MISTAKES' && !(state.progress.answered[q.id] && !state.progress.answered[q.id].correct)) return false;
+    if (state.browse.filter === 'WITH_IMAGES' && !q.imageFile) return false;
     if (!qLower) return true;
     return String(q.id) === qLower ||
       (q.question || '').toLowerCase().includes(qLower) ||
@@ -1558,8 +1596,21 @@ function updateBrowseResults() {
       (q.optionB || '').toLowerCase().includes(qLower) ||
       (q.optionC || '').toLowerCase().includes(qLower);
   });
+}
 
-  if (countEl) countEl.textContent = `(${filtered.length} wyników)`;
+function updateBrowseResults() {
+  const wrap = document.getElementById('browseResultsWrap');
+  const countEl = document.getElementById('browseCount');
+  const studyBtn = document.getElementById('btnStudyFiltered');
+  if (!wrap) return;
+
+  const filtered = getBrowseFilteredQuestions();
+
+  if (countEl) countEl.textContent = `(${filtered.length})`;
+  if (studyBtn) {
+    studyBtn.textContent = `Ucz się (${filtered.length})`;
+    studyBtn.disabled = filtered.length === 0;
+  }
   const shown = filtered.slice(0, state.browse.limit);
 
   if (shown.length === 0) {
@@ -1613,30 +1664,53 @@ function updateBrowseResults() {
       const nowFav = toggleFavorite(qid);
       btn.classList.toggle('active', nowFav);
       btn.textContent = nowFav ? '★' : '☆';
+      if (state.browse.filter === 'FAVORITES') {
+        updateBrowseResults();
+      }
     });
   });
 
   wrap.querySelectorAll('.browse-item').forEach(el => {
     el.addEventListener('click', () => {
       const qid = parseInt(el.dataset.qid, 10);
-      startStudy('ALL', null, qid);
+      const pool = getBrowseFilteredQuestions();
+      state.study.filter = state.browse.filter === 'FAVORITES' ? 'FAVORITES' : (state.browse.category !== 'ALL' ? 'CATEGORY' : 'ALL');
+      state.study.category = state.browse.category !== 'ALL' ? state.browse.category : null;
+      state.study.pool = pool;
+      const idx = pool.findIndex(item => item.id === qid);
+      state.study.index = idx >= 0 ? idx : 0;
+      state.study.selected = new Set();
+      state.study.checked = false;
+      setView('study');
     });
   });
 }
 
 function renderBrowse() {
+  const pills = [
+    { id: 'ALL', label: 'Wszystkie' },
+    { id: 'FAVORITES', label: '★ Ulubione' },
+    { id: 'MISTAKES', label: '✕ Błędne' },
+    { id: 'WITH_IMAGES', label: '🖼️ Z grafiką' }
+  ];
+
   mainEl.innerHTML = `
     <div class="card">
-      <h2>Katalog i Wyszukiwarka Pytań <span id="browseCount" class="muted-text" style="font-weight:600"></span></h2>
+      <div class="browse-header-row">
+        <h2 style="margin:0">Baza pytań i wyszukiwarka <span id="browseCount" class="muted-text" style="font-weight:600"></span></h2>
+        <button class="btn btn-primary btn-sm" id="btnStudyFiltered">Ucz się</button>
+      </div>
       <div class="browse-filters" style="margin-top:12px">
-        <input type="text" id="browseSearch" value="${escapeHtml(state.browse.query)}" placeholder="Szukaj po numerze pytania, słowie lub art. PoRD..." style="flex:1; min-width:260px" />
-        <select id="browseCat" style="max-width:360px">
+        <input type="text" id="browseSearch" value="${escapeHtml(state.browse.query)}" placeholder="Szukaj po numerze pytania, słowie lub art. PoRD..." style="flex:1; min-width:220px" />
+        <select id="browseCat" style="max-width:340px">
           <option value="ALL">Wszystkie działy (${state.questions.length})</option>
           ${state.categories.map(c => `<option value="${escapeHtml(c.name)}" ${state.browse.category === c.name ? 'selected' : ''}>${escapeHtml(c.name)} (${c.count})</option>`).join('')}
         </select>
-        <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-weight:600">
-          <input type="checkbox" id="browseImgOnly" ${state.browse.onlyImages ? 'checked' : ''} /> Tylko z grafiką
-        </label>
+      </div>
+      <div class="browse-pills" role="group" aria-label="Filtry bazy pytań">
+        ${pills.map(p => `
+          <button type="button" class="pill-btn ${state.browse.filter === p.id ? 'active' : ''}" data-browse-filter="${p.id}">${p.label}</button>
+        `).join('')}
       </div>
       <div id="browseResultsWrap"></div>
     </div>
@@ -1644,9 +1718,19 @@ function renderBrowse() {
 
   updateBrowseResults();
 
+  document.getElementById('btnStudyFiltered').addEventListener('click', () => {
+    const pool = getBrowseFilteredQuestions();
+    if (pool.length === 0) return;
+    state.study.filter = state.browse.filter === 'FAVORITES' ? 'FAVORITES' : (state.browse.category !== 'ALL' ? 'CATEGORY' : state.browse.filter);
+    state.study.category = state.browse.category !== 'ALL' ? state.browse.category : null;
+    state.study.pool = pool;
+    state.study.index = 0;
+    state.study.selected = new Set();
+    state.study.checked = false;
+    setView('study');
+  });
+
   const searchInput = document.getElementById('browseSearch');
-  searchInput.focus();
-  searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
   searchInput.addEventListener('input', e => {
     state.browse.query = e.target.value;
     state.browse.limit = 60;
@@ -1659,77 +1743,18 @@ function renderBrowse() {
     updateBrowseResults();
   });
 
-  document.getElementById('browseImgOnly').addEventListener('change', e => {
-    state.browse.onlyImages = e.target.checked;
-    state.browse.limit = 60;
-    updateBrowseResults();
+  mainEl.querySelectorAll('.pill-btn[data-browse-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.browse.filter = btn.dataset.browseFilter;
+      state.browse.limit = 60;
+      renderBrowse();
+    });
   });
 }
 
 function renderFavorites() {
-  const favIds = state.progress.favorites || [];
-  const favQuestions = favIds.map(id => state.byId.get(id)).filter(Boolean);
-
-  mainEl.innerHTML = `
-    <div class="card">
-      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
-        <div>
-          <h2>Ulubione pytania <span class="badge badge-primary">${favQuestions.length}</span></h2>
-          <p class="muted-text" style="margin:4px 0 0;">Pytania oznaczone gwiazdką (★) do szybkiej powtórki przed egzaminem.</p>
-        </div>
-        ${favQuestions.length > 0 ? '<button class="btn btn-primary" id="btnStartFavStudy">Ucz się z ulubionych</button>' : ''}
-      </div>
-
-      ${favQuestions.length === 0 ? `
-        <div class="muted-text" style="padding:36px 12px; text-align:center;">
-          Nie masz jeszcze żadnych ulubionych pytań.<br>Kliknij <strong>„☆ Do ulubionych”</strong> podczas nauki lub w katalogu pytań.
-        </div>
-      ` : `
-        <div id="browseResults" style="margin-top:16px;">
-          ${favQuestions.map(q => {
-            const st = state.progress.answered[q.id];
-            return `
-              <div class="browse-item" data-qid="${q.id}">
-                <div>
-                  <div class="toolbar-group">
-                    <span class="badge">Nr ${q.id}</span>
-                    <span class="badge">${escapeHtml(q.category)}</span>
-                    ${st ? `<span class="badge ${st.correct ? 'badge-success' : 'badge-danger'}">${st.correct ? 'Zaliczone' : 'Błędne'}</span>` : ''}
-                  </div>
-                  <div class="browse-q-text">${escapeHtml(q.question)}</div>
-                </div>
-                <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
-                  <button class="fav-btn active fav-remove-btn" data-fav-qid="${q.id}" title="Usuń z ulubionych">★</button>
-                  <button class="btn btn-primary btn-sm">Otwórz</button>
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      `}
-    </div>
-  `;
-
-  const startBtn = document.getElementById('btnStartFavStudy');
-  if (startBtn) {
-    startBtn.addEventListener('click', () => startStudy('FAVORITES'));
-  }
-
-  mainEl.querySelectorAll('.fav-remove-btn').forEach(btn => {
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      const qid = parseInt(btn.dataset.favQid, 10);
-      toggleFavorite(qid);
-      renderFavorites();
-    });
-  });
-
-  mainEl.querySelectorAll('.browse-item').forEach(el => {
-    el.addEventListener('click', () => {
-      const qid = parseInt(el.dataset.qid, 10);
-      startStudy('FAVORITES', null, qid);
-    });
-  });
+  state.browse.filter = 'FAVORITES';
+  setView('browse');
 }
 
 async function renderAdmin() {
@@ -1751,7 +1776,10 @@ async function renderAdmin() {
             <h2>Panel Admina</h2>
             <p class="muted-text" style="margin:4px 0 0;">Użytkowników: <strong>${list.length}</strong> • Aktywnych: <strong>${activeCount}</strong></p>
           </div>
-          <button class="btn btn-secondary btn-sm" id="btnAdminRefresh">Odśwież</button>
+          <div class="toolbar-group">
+            <button class="btn btn-secondary btn-sm" id="btnAdminBack">← Wróć</button>
+            <button class="btn btn-secondary btn-sm" id="btnAdminRefresh">Odśwież</button>
+          </div>
         </div>
 
         <div class="admin-list">
@@ -1804,6 +1832,7 @@ async function renderAdmin() {
       </div>
     `;
 
+    document.getElementById('btnAdminBack').addEventListener('click', () => setView('home'));
     document.getElementById('btnAdminRefresh').addEventListener('click', renderAdmin);
     mainEl.querySelectorAll('.admin-user-card').forEach(card => {
       const uid = card.dataset.uid;
