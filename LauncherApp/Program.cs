@@ -20,9 +20,16 @@ internal static class Program
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Apka-Instruktor");
-    private static readonly Version CurrentVersion = new(1, 0, 10);
+    private static readonly Version CurrentVersion = GetCurrentVersion();
     private const string GithubLatestReleaseUrl =
         "https://api.github.com/repos/marerye61-design/Apka-Instruktor/releases/latest";
+
+    private static Version GetCurrentVersion()
+    {
+        var v = Asm.GetName().Version;
+        if (v == null) return new Version(1, 0, 0);
+        return new Version(v.Major, v.Minor, Math.Max(0, v.Build));
+    }
 
     [STAThread]
     private static void Main()
@@ -208,7 +215,15 @@ if not errorlevel 1 (
   timeout /t 1 /nobreak >NUL
   goto waitloop
 )
-copy /y ""{tempExe}"" ""{currentExe}"" >NUL
+set tries=0
+:copyloop
+copy /y ""{tempExe}"" ""{currentExe}"" >NUL 2>&1
+if not errorlevel 1 goto launch
+set /a tries+=1
+if %tries% GEQ 10 goto launch
+timeout /t 1 /nobreak >NUL
+goto copyloop
+:launch
 start """" ""{currentExe}""
 del /q ""{tempExe}"" >NUL 2>&1
 del /q ""%~f0"" >NUL 2>&1
