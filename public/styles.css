@@ -1719,6 +1719,23 @@ input:focus, select:focus {
   padding: 20px;
 }
 
+.confirm-modal {
+  z-index: 120;
+}
+
+.confirm-modal-message {
+  margin: 0 0 18px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.confirm-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .fav-btn {
   border: 1px solid var(--border-strong);
   background: var(--bg-subtle);

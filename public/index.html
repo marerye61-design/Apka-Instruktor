@@ -67,7 +67,7 @@
         <button id="backToLoginBtn" type="button" class="auth-link-btn" style="margin-top: 12px;">Wróć do logowania</button>
       </div>
 
-      <p class="auth-footer">Dostęp wyłącznie dla użytkowników z kontem przypisanym przez administratora. • Wersja 1.0.11</p>
+      <p class="auth-footer">Dostęp wyłącznie dla użytkowników z kontem przypisanym przez administratora. • Wersja 1.0.12</p>
     </div>
   </div>
 
@@ -159,7 +159,7 @@
             </button>
             <button id="checkUpdateBtn" class="settings-action-btn" type="button">
               <span>🔄 Sprawdź aktualizacje</span>
-              <span class="muted-text">v1.0.11</span>
+              <span class="muted-text">v1.0.12</span>
             </button>
             <button id="adminNavBtn" class="settings-action-btn hidden" type="button">
               <span>🛡️ Panel Admina</span>
@@ -180,7 +180,7 @@
         </div>
 
         <div class="settings-footer-info">
-          Baza 825 pytań (stan prawny 2026) • v1.0.11
+          Baza 825 pytań (stan prawny 2026) • v1.0.12
         </div>
       </div>
     </div>
@@ -225,6 +225,24 @@
           <div id="changePasswordSuccess" class="auth-success hidden" role="status"></div>
           <button id="changePasswordSubmitBtn" type="submit" class="btn btn-primary auth-submit">Zapisz nowe hasło</button>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal potwierdzenia akcji -->
+  <div id="confirmModal" class="modal confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-backdrop" id="confirmModalBackdrop"></div>
+    <div class="modal-content modal-content-sm">
+      <div class="modal-header">
+        <span id="confirmModalTitle" class="modal-title">Potwierdzenie</span>
+        <button id="confirmModalCloseBtn" class="btn btn-secondary btn-sm" type="button" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="modal-form-body">
+        <p id="confirmModalMessage" class="confirm-modal-message"></p>
+        <div class="confirm-modal-actions">
+          <button id="confirmModalCancelBtn" class="btn btn-secondary" type="button">Anuluj</button>
+          <button id="confirmModalOkBtn" class="btn btn-danger" type="button">Potwierdź</button>
+        </div>
       </div>
     </div>
   </div>

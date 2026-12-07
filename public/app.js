@@ -86,10 +86,18 @@ const confirmNewPasswordInputEl = document.getElementById('confirmNewPasswordInp
 const changePasswordErrorEl = document.getElementById('changePasswordError');
 const changePasswordSuccessEl = document.getElementById('changePasswordSuccess');
 const changePasswordSubmitBtnEl = document.getElementById('changePasswordSubmitBtn');
+const confirmModalEl = document.getElementById('confirmModal');
+const confirmModalBackdropEl = document.getElementById('confirmModalBackdrop');
+const confirmModalTitleEl = document.getElementById('confirmModalTitle');
+const confirmModalMessageEl = document.getElementById('confirmModalMessage');
+const confirmModalCloseBtnEl = document.getElementById('confirmModalCloseBtn');
+const confirmModalCancelBtnEl = document.getElementById('confirmModalCancelBtn');
+const confirmModalOkBtnEl = document.getElementById('confirmModalOkBtn');
 
 let globalEventsBound = false;
 let saveProgressTimer = null;
 let pendingResetEmail = '';
+let confirmModalResolver = null;
 
 /* ===== Theme & Font Size Preferences ===== */
 function applyAppearance(theme, fontSize) {
@@ -141,6 +149,43 @@ function openSettingsModal() {
 
 function closeSettingsModal() {
   if (settingsModalEl) settingsModalEl.classList.add('hidden');
+}
+
+function closeConfirmModal(result = false) {
+  if (confirmModalEl) confirmModalEl.classList.add('hidden');
+  if (confirmModalResolver) {
+    const resolve = confirmModalResolver;
+    confirmModalResolver = null;
+    resolve(Boolean(result));
+  }
+}
+
+function showConfirmModal({
+  title = 'Potwierdzenie',
+  message = '',
+  confirmText = 'Potwierdź',
+  cancelText = 'Anuluj',
+  confirmClass = 'btn-danger'
+} = {}) {
+  if (confirmModalResolver) {
+    const prevResolve = confirmModalResolver;
+    confirmModalResolver = null;
+    prevResolve(false);
+  }
+  if (!confirmModalEl) {
+    return Promise.resolve(false);
+  }
+  if (confirmModalTitleEl) confirmModalTitleEl.textContent = title;
+  if (confirmModalMessageEl) confirmModalMessageEl.textContent = message;
+  if (confirmModalOkBtnEl) {
+    confirmModalOkBtnEl.textContent = confirmText;
+    confirmModalOkBtnEl.className = `btn ${confirmClass}`;
+  }
+  if (confirmModalCancelBtnEl) confirmModalCancelBtnEl.textContent = cancelText;
+  confirmModalEl.classList.remove('hidden');
+  return new Promise(resolve => {
+    confirmModalResolver = resolve;
+  });
 }
 
 function showAuthScreen(errorMessage, successMessage) {
@@ -324,19 +369,37 @@ async function init() {
       setView('admin');
     });
   }
+  if (confirmModalBackdropEl) {
+    confirmModalBackdropEl.addEventListener('click', () => closeConfirmModal(false));
+  }
+  if (confirmModalCloseBtnEl) {
+    confirmModalCloseBtnEl.addEventListener('click', () => closeConfirmModal(false));
+  }
+  if (confirmModalCancelBtnEl) {
+    confirmModalCancelBtnEl.addEventListener('click', () => closeConfirmModal(false));
+  }
+  if (confirmModalOkBtnEl) {
+    confirmModalOkBtnEl.addEventListener('click', () => closeConfirmModal(true));
+  }
   if (resetProgressBtnEl) {
-    resetProgressBtnEl.addEventListener('click', () => {
-      if (confirm('Czy na pewno chcesz zresetować cały postęp nauki?')) {
-        state.progress = {
-          answered: {},
-          lastQuestionId: 1,
-          examHistory: state.progress.examHistory,
-          favorites: state.progress.favorites || []
-        };
-        saveProgress();
-        closeSettingsModal();
-        render();
-      }
+    resetProgressBtnEl.addEventListener('click', async () => {
+      const ok = await showConfirmModal({
+        title: 'Reset postępów nauki',
+        message: 'Czy na pewno chcesz zresetować cały postęp nauki? Tej operacji nie można cofnąć.',
+        confirmText: 'Resetuj postępy',
+        cancelText: 'Anuluj',
+        confirmClass: 'btn-danger'
+      });
+      if (!ok) return;
+      state.progress = {
+        answered: {},
+        lastQuestionId: 1,
+        examHistory: state.progress.examHistory,
+        favorites: state.progress.favorites || []
+      };
+      saveProgress();
+      closeSettingsModal();
+      render();
     });
   }
 
@@ -643,6 +706,10 @@ function bindGlobalEvents() {
 
   // Keyboard shortcuts
   document.addEventListener('keydown', e => {
+    if (confirmModalEl && !confirmModalEl.classList.contains('hidden')) {
+      if (e.key === 'Escape') closeConfirmModal(false);
+      return;
+    }
     if (settingsModalEl && !settingsModalEl.classList.contains('hidden')) {
       if (e.key === 'Escape') closeSettingsModal();
       return;
@@ -1573,8 +1640,15 @@ function renderExam() {
   });
   document.getElementById('btnExamPrev').addEventListener('click', () => moveExam(-1));
   document.getElementById('btnExamNext').addEventListener('click', () => moveExam(1));
-  document.getElementById('btnFinishExam').addEventListener('click', () => {
-    if (confirm('Czy na pewno chcesz zakończyć egzamin i wyświetlić wynik?')) {
+  document.getElementById('btnFinishExam').addEventListener('click', async () => {
+    const ok = await showConfirmModal({
+      title: 'Zakończyć egzamin?',
+      message: 'Czy na pewno chcesz zakończyć egzamin i wyświetlić wynik?',
+      confirmText: 'Zakończ i oceń',
+      cancelText: 'Wróć do testu',
+      confirmClass: 'btn-danger'
+    });
+    if (ok) {
       finishExam();
     }
   });
