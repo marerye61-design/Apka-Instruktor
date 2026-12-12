@@ -686,9 +686,14 @@ h3 {
 
 .question-meta {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 10px;
+}
+
+.question-points-badge {
+  margin-left: auto;
 }
 
 .question-text {

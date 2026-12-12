@@ -22,7 +22,7 @@ const state = {
     index: 0,
     selected: new Set(),
     checked: false,
-    excludeAnswered: false,
+    excludeAnswered: true,
     shuffled: false,
     resetConfirmOpen: false
   },
@@ -709,7 +709,7 @@ function bindGlobalEvents() {
     const lawTrigger = e.target.closest('[data-law-basis]');
     if (lawTrigger && state.isAdmin) {
       e.stopPropagation();
-      openLawModal(lawTrigger.dataset.lawBasis);
+      openLawModal(lawTrigger.dataset.lawBasis, lawTrigger.dataset.questionId || null);
     }
   });
   document.querySelectorAll('.nav-btn[data-view]').forEach(btn => {
@@ -770,6 +770,10 @@ function bindGlobalEvents() {
         else moveStudy(1);
       } else if (e.key === 'ArrowRight') moveStudy(1);
       else if (e.key === 'ArrowLeft') moveStudy(-1);
+      else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        pickRandomInStudy();
+      }
     } else if (state.view === 'exam' && state.exam.active && !state.exam.finished) {
       if (e.key === '1' || e.key.toLowerCase() === 'a') toggleExamOption('A');
       else if (e.key === '2' || e.key.toLowerCase() === 'b') toggleExamOption('B');
@@ -1036,16 +1040,13 @@ function shuffle(arr) {
 
 function startExam() {
   if (state.exam.timerId) clearInterval(state.exam.timerId);
-  const picked = shuffle(state.questions).slice(0, 20);
-  // 7x 3 pkt, 6x 2 pkt, 7x 1 pkt = 40 pkt
-  const pointWeights = [
-    3, 3, 3, 3, 3, 3, 3,
-    2, 2, 2, 2, 2, 2,
-    1, 1, 1, 1, 1, 1, 1
-  ];
-  state.exam.slots = picked.map((q, i) => ({
+  const p3 = shuffle(state.questions.filter(q => (q.points || 1) === 3)).slice(0, 7);
+  const p2 = shuffle(state.questions.filter(q => (q.points || 1) === 2)).slice(0, 6);
+  const p1 = shuffle(state.questions.filter(q => (q.points || 1) === 1)).slice(0, 7);
+  const picked = [...p3, ...p2, ...p1];
+  state.exam.slots = picked.map(q => ({
     question: q,
-    points: pointWeights[i],
+    points: q.points || 1,
     selected: new Set()
   }));
   state.exam.index = 0;
@@ -1224,7 +1225,7 @@ function renderExplanationHtml(q, includeOptionText = false) {
 
   return `
     <div class="explanation-box">
-      <h4>Uzasadnienie prawne • ${state.isAdmin && q.legalBasis ? `<button type="button" class="law-inline-link" data-law-basis="${escapeHtml(q.legalBasis)}">📖 ${escapeHtml(q.legalBasis)}</button>` : escapeHtml(q.legalBasis || 'PoRD')}</h4>
+      <h4>Uzasadnienie prawne • ${state.isAdmin && q.legalBasis ? `<button type="button" class="law-inline-link" data-law-basis="${escapeHtml(q.legalBasis)}" data-question-id="${q.id}">📖 ${escapeHtml(q.legalBasis)}</button>` : escapeHtml(q.legalBasis || 'PoRD')}</h4>
       ${items}
       ${q.ruleComment ? `<div class="rule-comment"><strong>Komentarz przepisu:</strong> ${escapeHtml(q.ruleComment)}</div>` : ''}
       ${!hasReasons && q.explanation ? `<div class="muted-text" style="margin-top:8px; white-space:pre-line">${escapeHtml(q.explanation)}</div>` : ''}
@@ -1453,7 +1454,7 @@ function renderStudy() {
           <input type="number" id="jumpInput" min="1" max="${state.questions.length}" placeholder="Nr (1–${state.questions.length})" style="width:110px" />
           <button type="submit" class="btn btn-secondary btn-sm"># Skocz</button>
         </form>
-        <button class="btn btn-primary btn-sm" id="btnStudyRandom" title="Wylosuj inne pytanie z bieżącej puli">🔀 Losuj</button>
+        <button class="btn btn-primary btn-sm" id="btnStudyRandom" title="Wylosuj inne pytanie z bieżącej puli (R)">🔀 Losuj</button>
         <button class="btn btn-danger-outline btn-sm" id="btnStudyReset" title="Zresetuj postęp nauki w bieżącej puli">↺ Reset</button>
       </div>
     </div>
@@ -1484,6 +1485,7 @@ function renderStudy() {
           <div class="question-meta">
             <span class="badge">Dział: ${escapeHtml(q.category)}</span>
             ${state.study.checked && q.legalBasis ? renderLegalBasisBadge(q.legalBasis) : ''}
+            <span class="badge badge-warning question-points-badge" title="Wartość punktowa pytania na egzaminie">Wartość: ${q.points || 1} pkt</span>
           </div>
           <div class="question-text">${escapeHtml(q.question)}</div>
           <div class="shortcuts-hint">
@@ -1493,6 +1495,7 @@ function renderStudy() {
               <span><kbd>A</kbd> <kbd>B</kbd> <kbd>C</kbd> wybór</span>
               <span><kbd>Enter</kbd> sprawdź / dalej</span>
               <span><kbd>←</kbd> <kbd>→</kbd> nawigacja</span>
+              <span><kbd>R</kbd> losuj</span>
             </span>
           </div>
 
@@ -2134,10 +2137,18 @@ const ADMIN_VIDEOS = [
 ];
 
 const ADMIN_DOCS = [
-  { driveId: '1STGA9PsdHFo2TBbIinwMweEvcLD2rHS4', title: '1. Rozporządzenie ws. egzaminowania', desc: 'Pełny tekst rozporządzenia (PDF)' },
+  { driveId: '1vc13I00VcUO4ArKzPjnIni-n-AsQWbb4', title: '1. Rozporządzenie ws. egzaminowania', desc: 'Rozporządzenie ws. egzaminowania osób ubiegających się o uprawnienia (Dz.U. 2023 poz. 2659)' },
+  { driveId: '1STGA9PsdHFo2TBbIinwMweEvcLD2rHS4', title: '1b. Rozporządzenie ws. uzyskiwania uprawnień przez instruktorów', desc: 'Rozporządzenie ws. uzyskiwania uprawnień przez instruktorów i wykładowców (Dz.U. 2019 poz. 1200)' },
   { driveId: '1msCSRSI5gUZVcsiIrq1LDVD0yUb4HRas', title: '2. Tematy do pokazu przeprowadzenia zajęć', desc: 'Wykaz tematów na egzamin teoretyczny/pokaz (PDF)' },
   { driveId: '1VeUvVqZQu4mnwnxBDHbDr9LKf4GQ4eL1', title: '3. Zadanie egzaminacyjne na placu manewrowym', desc: 'Kryteria i opis zadań na placu (PDF)' },
-  { driveId: '1byB0GJ7FPt4-1iEf5pAsgfVYlO4D9Vhm', title: '4. Zadanie egzaminacyjne w ruchu drogowym', desc: 'Kryteria oceny jazdy w ruchu miejskim (PDF)' }
+  { driveId: '1byB0GJ7FPt4-1iEf5pAsgfVYlO4D9Vhm', title: '4. Zadanie egzaminacyjne w ruchu drogowym', desc: 'Kryteria oceny jazdy w ruchu miejskim (PDF)' },
+  { driveId: '1sbm4wB_E7MpFg05hxwW9i5yTz3qLhA9W', title: '5. Metodyka nauczania', desc: 'Podstawy dydaktyki i metodyki nauczania (PDF)' },
+  { driveId: '1uK59FuKyvZ0eg23WkqgwyssIK7x0uxxZ', title: '6. Cele kształcenia', desc: 'Cele kształcenia i taksonomia (PDF)' },
+  { driveId: '1vdaq0nH4AvhNoLj0-7GtHRCkqaP20OPv', title: '7. Metody nauczania', desc: 'Klasyfikacja metod nauczania wg W. Okonia (PDF)' },
+  { driveId: '1Kmmg2tJDZ1bA9VEDBY-NC3T021uw9iri', title: '8. Zasady kształcenia', desc: 'Zasady dydaktyczne i kształcenia (PDF)' },
+  { driveId: '1gu2NZ9BBz1p2IqP9UpHDYPTleYy08JuH', title: '9. Środki dydaktyczne', desc: 'Klasyfikacja i funkcje środków dydaktycznych (PDF)' },
+  { driveId: '1qO2GbNuOoapS-by6BSjdvVAA_szbW86U', title: '10. Psychologia', desc: 'Psychologia transportu, stres, osobowość, andragogika (PDF)' },
+  { driveId: '1nl7cB2oR9B2dD-lei6gYdBJG947Yx0H7', title: '11. Szczególna ostrożność', desc: 'Zasady zachowania szczególnej ostrożności (PDF)' }
 ];
 
 async function loadLawsData() {
@@ -2153,34 +2164,325 @@ async function loadLawsData() {
   return state.laws;
 }
 
-function parseLegalReference(basis) {
-  const text = String(basis || '');
-  const low = text.toLowerCase();
-  let actKey = null;
-  if (low.includes('warunk') && low.includes('techniczn')) actKey = 'WarunkiTechniczne';
-  else if (low.includes('wzorów dokumentów')) actKey = 'WzoryDokumentow';
-  else if (low.includes('kodeks cywiln') || low.includes('kodeksu cywiln')) actKey = 'KodeksCywilny';
-  else if (low.includes('ubezpiecz')) actKey = 'Ubezpieczenia';
-  else if (low.includes('znaków') || low.includes('znaki') || low.includes('2310') || low.includes('2311')) actKey = 'Znaki';
-  else if (low.includes('kierujących') || low.includes('uokp')) actKey = 'UoKP';
-  else if (low.includes('egzamin') && (low.includes('rozp') || low.includes('§') || low.includes('załącznik'))) actKey = 'Egzaminowanie';
-  else if (low.includes('szkolen') && (low.includes('rozp') || low.includes('§') || low.includes('załącznik'))) actKey = 'Szkolenie';
-  else if (low.includes('pord') || low.includes('ruchu drogowym')) actKey = 'PoRD';
-
-  const artMatch = text.match(/Art\.\s*(\d+[a-z]*)/i);
-  const parMatch = text.match(/§\s*(\d+[a-z]*)/i);
-  const ustMatch = text.match(/ust\.\s*(\d+[a-z]*)/i);
-  const pktMatch = text.match(/pkt\s*(\d+[a-z]*)/i);
-
-  return {
-    actKey,
-    secKey: (artMatch ? artMatch[1] : (parMatch ? parMatch[1] : null))?.toLowerCase() || null,
-    ust: ustMatch ? ustMatch[1] : null,
-    pkt: pktMatch ? pktMatch[1] : null
-  };
+function detectActKey(text) {
+  const low = String(text || '').toLowerCase();
+  if (low.includes('warunk') && low.includes('techniczn')) return 'WarunkiTechniczne';
+  if (low.includes('wzorów dokumentów')) return 'WzoryDokumentow';
+  if (low.includes('kodeks cywiln') || low.includes('kodeksu cywiln')) return 'KodeksCywilny';
+  if (low.includes('ubezpiecz')) return 'Ubezpieczenia';
+  if (low.includes('znaków') || low.includes('znaki') || low.includes('2310') || low.includes('2311')) return 'Znaki';
+  if (low.includes('kierujących') || low.includes('uokp')) return 'UoKP';
+  if (low.includes('egzamin') && (low.includes('rozp') || low.includes('§') || low.includes('załącznik'))) return 'Egzaminowanie';
+  if (low.includes('szkolen') && (low.includes('rozp') || low.includes('§') || low.includes('załącznik'))) return 'Szkolenie';
+  if (low.includes('pord') || low.includes('prawo o ruchu drogowym') || low.includes('prawa o ruchu drogowym')) return 'PoRD';
+  if (low.includes('szczególn') && low.includes('ostrożno')) return 'SzczegolnaOstroznosc';
+  if (low.includes('cele kształcenia') || low.includes('celów kształcenia') || low.includes('celach kształcenia') || low.includes('taksonomi')) return 'CeleKsztalcenia';
+  if (low.includes('środk') && low.includes('dydaktyczn')) return 'SrodkiDydaktyczne';
+  if (low.includes('zasady dydaktyczn') || low.includes('zasada ') || low.includes('zasadach kształcenia') || low.includes('zasady kształcenia')) return 'ZasadyKsztalcenia';
+  if (low.includes('metody nauczania') || low.includes('metod nauczania') || low.includes('okonia') || low.includes('burza mózgów') || low.includes('pogadank')) return 'MetodyNauczania';
+  if (low.includes('psycholog') || low.includes('temperament') || low.includes('andragog') || low.includes('stres') || low.includes('motywacj') || low.includes('spostrzegani') || low.includes('percepcj')) return 'Psychologia';
+  if (low.includes('dydaktyk') || low.includes('metodyk') || low.includes('pedagog') || low.includes('pokaz') || low.includes('instruktaż')) return 'Metodyka';
+  return null;
 }
 
-async function openLawModal(legalBasis) {
+function parseLegalReferences(basis) {
+  const fullText = String(basis || '').trim();
+  const fallbackAct = detectActKey(fullText);
+  const clauses = fullText.split(/\s+oraz\s+|;\s*/i).map(s => s.trim()).filter(Boolean);
+  const refs = [];
+  const seen = new Set();
+
+  for (const clause of clauses) {
+    const clauseAct = detectActKey(clause) || fallbackAct;
+    const zalMatch = clause.match(/Załącznik(?:u|a|owi|iem)?\s+(?:nr\s+)?(\d+[a-z]*)/i);
+    const tabMatch = clause.match(/Tabel(?:a|i|ę|ą)\s+(?:nr\s+)?(\d+[a-z]*)/i);
+    const secRe = /(Art\.|§)\s*(\d+[a-z]*)/gi;
+    const matches = [...clause.matchAll(secRe)];
+    if (matches.length === 0) {
+      const k = `${clauseAct || 'NONE'}:zal:${zalMatch ? zalMatch[1] : ''}:tab:${tabMatch ? tabMatch[1] : ''}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        refs.push({
+          actKey: clauseAct,
+          secKey: null,
+          ust: null,
+          pkt: null,
+          zalacznik: zalMatch ? zalMatch[1].toLowerCase() : null,
+          tabela: tabMatch ? tabMatch[1].toLowerCase() : null,
+          label: clause
+        });
+      }
+      continue;
+    }
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i];
+      const start = m.index;
+      const end = i + 1 < matches.length ? matches[i + 1].index : clause.length;
+      const sub = clause.slice(start, end).trim();
+      const secKey = m[2].toLowerCase();
+      const ustMatch = sub.match(/ust\.\s*(\d+[a-z]*)/i);
+      const pktMatch = sub.match(/pkt\s*(\d+[a-z]*)/i);
+      const key = `${clauseAct || 'NONE'}:${secKey}:${ustMatch ? ustMatch[1] : ''}:${pktMatch ? pktMatch[1] : ''}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        refs.push({
+          actKey: clauseAct,
+          secKey,
+          ust: ustMatch ? ustMatch[1] : null,
+          pkt: pktMatch ? pktMatch[1] : null,
+          label: sub
+        });
+      }
+    }
+  }
+
+  return refs.length ? refs : [{ actKey: fallbackAct, secKey: null, ust: null, pkt: null, label: fullText }];
+}
+
+function buildSearchStems(legalBasis, q) {
+  const stopWords = new Set([
+    'podstawy', 'ogólnej', 'ogólne', 'zasady', 'transportu', 'oraz', 'ruchu', 'drogowym',
+    'pojazdem', 'teoretycznego', 'praktycznego', 'komunikacja', 'komunikacji', 'kierujący',
+    'kierującego', 'uczestnik', 'prawidłowa', 'odpowiedź', 'ponieważ', 'który', 'która',
+    'które', 'przez', 'jego', 'jest', 'może', 'należy', 'jako', 'tego', 'przy', 'podczas'
+  ]);
+  const extract = (str, weight) =>
+    String(str || '')
+      .toLowerCase()
+      .split(/[\s,.;:!?–\-()\/„”"']+/)
+      .filter(w => w.length >= 4 && !stopWords.has(w))
+      .map(w => ({ stem: w.slice(0, Math.min(w.length, 7)), weight }));
+
+  const stems = [...extract(legalBasis, 2)];
+  const lowBasis = String(legalBasis || '').toLowerCase();
+  if (lowBasis.includes('spostrzegani')) stems.push({ stem: 'percepcj', weight: 2 });
+  if (lowBasis.includes('pawłowa') || lowBasis.includes('temperament')) {
+    stems.push({ stem: 'choleryk', weight: 2 }, { stem: 'temperament', weight: 2 });
+  }
+  if (q) {
+    stems.push(...extract(q.question, 2));
+    for (const letter of q.correctAnswers || []) {
+      stems.push(...extract(q['option' + letter], 3));
+      stems.push(...extract(q['reason' + letter], 2));
+    }
+  }
+  return stems;
+}
+
+function renderLawRefBlock(container, ref, laws, legalBasis, q, isMulti) {
+  if (!ref.actKey) {
+    container.innerHTML = `<p class="muted-text">To pytanie odwołuje się do zagadnienia ogólnego („${escapeHtml(ref.label || legalBasis)}”), a nie do konkretnego artykułu aktu prawnego.</p>`;
+    return;
+  }
+
+  const act = laws && laws[ref.actKey];
+  if (!act) {
+    container.innerHTML = `<p class="muted-text">Nie znaleziono automatycznego dopasowania dla „${escapeHtml(ref.label || legalBasis)}” w lokalnej bazie aktów prawnych.</p>`;
+    return;
+  }
+
+  const secPage = act.sectionPages && ref.secKey ? act.sectionPages[ref.secKey] : null;
+  const pageLabel = secPage && act.totalPages ? `strona ${secPage} z ${act.totalPages}` : null;
+  const rawSection = ref.secKey && act.sections ? act.sections[ref.secKey] : null;
+
+  let drivePage = null;
+  if (ref.actKey === 'Znaki' && act.signPages) {
+    const searchPool = [
+      ref.label,
+      legalBasis,
+      q ? q.question : '',
+      ...(q && q.correctAnswers ? q.correctAnswers.map(l => (q['option' + l] || '') + ' ' + (q['reason' + l] || '')) : [])
+    ].join(' ');
+    const codeMatches = [...searchPool.matchAll(/\b([ABCDFGPRST]-\d+[a-z]?)\b/gi)].map(m => m[1].toUpperCase());
+    for (const c of codeMatches) {
+      if (act.signPages[c]) {
+        drivePage = act.signPages[c];
+        break;
+      }
+    }
+    if (!drivePage && act.driveSectionPages && ref.secKey) {
+      drivePage = act.driveSectionPages[ref.secKey] || null;
+    }
+  }
+
+  const drivePageLabel = drivePage && act.driveTotalPages ? `str. ${drivePage} z ${act.driveTotalPages}` : null;
+  const pdfBtnHtml = act.driveUrl
+    ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(act.driveUrl)}" target="_blank" rel="noopener">${act.driveUrl.includes('sejm.gov.pl') ? `Pełny PDF (ISAP${pageLabel ? `, ${pageLabel}` : ''}) ↗` : (ref.actKey === 'Znaki' ? `Rysunki znaków (Drive${drivePageLabel ? `, ${drivePageLabel}` : ''}) ↗` : `Pełny PDF (Drive${pageLabel ? `, ${pageLabel}` : ''}) ↗`)}</a>`
+    : '';
+  const extraIsapBtnHtml = act.isapUrl
+    ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(act.isapUrl)}" target="_blank" rel="noopener">Tekst rozporządzenia (ISAP${pageLabel ? `, ${pageLabel}` : ''}) ↗</a>`
+    : '';
+
+  if (Array.isArray(act.pages) && act.pages.length > 0) {
+    const stems = buildSearchStems(legalBasis, q);
+    const entries = [];
+    for (const p of act.pages) {
+      for (const line of p.text.split('\n')) {
+        if (!line.trim()) continue;
+        const lowLine = line.toLowerCase();
+        let score = 0;
+        for (const s of stems) {
+          if (lowLine.includes(s.stem)) score += s.weight;
+        }
+        entries.push({ page: p.page, line, score });
+      }
+    }
+
+    let bestIdx = 0;
+    let bestScore = -1;
+    entries.forEach((e, idx) => {
+      if (e.score > bestScore) {
+        bestScore = e.score;
+        bestIdx = idx;
+      }
+    });
+
+    const hitPage = entries[bestIdx] ? entries[bestIdx].page : 1;
+    const totalPages = act.totalPages || act.pages.length;
+    const startIdx = Math.max(0, bestIdx - 1);
+    const endIdx = Math.min(entries.length - 1, bestIdx + 2);
+    const excerptEntries = entries.slice(startIdx, endIdx + 1);
+
+    const renderExcerpt = () => {
+      container.innerHTML = `
+        <div class="law-notice" style="margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+          <span>${isMulti ? `<strong>${escapeHtml(act.title)}</strong> • ` : ''}📄 <strong>Źródło: strona ${hitPage} z ${totalPages}</strong> (dopasowany fragment)</span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap">
+            ${isMulti ? pdfBtnHtml : ''}
+            <button type="button" class="btn btn-secondary btn-sm js-expand-law">Pokaż cały dokument (${totalPages} str.)</button>
+          </div>
+        </div>
+        ${excerptEntries.map((e, i) => {
+          const isHit = (startIdx + i) === bestIdx && bestScore > 0;
+          return `<p class="law-line ${isHit ? 'is-highlighted' : ''}">${escapeHtml(e.line)}</p>`;
+        }).join('')}
+      `;
+      container.querySelector('.js-expand-law')?.addEventListener('click', renderFullDoc);
+    };
+
+    const renderFullDoc = () => {
+      let lastPage = null;
+      container.innerHTML = `
+        <div class="law-notice" style="margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+          <span>${isMulti ? `<strong>${escapeHtml(act.title)}</strong> • ` : ''}📄 Pełny dokument (${totalPages} str.) — trafienie na <strong>str. ${hitPage}</strong></span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap">
+            ${isMulti ? pdfBtnHtml : ''}
+            <button type="button" class="btn btn-secondary btn-sm js-collapse-law">Pokaż tylko cytat</button>
+          </div>
+        </div>
+        ${entries.map((e, idx) => {
+          const pageHeader = e.page !== lastPage ? `<div class="muted-text" style="font-size:12px; font-weight:700; margin:12px 0 4px; border-bottom:1px solid var(--border); padding-bottom:2px">Strona ${e.page}</div>` : '';
+          lastPage = e.page;
+          const isHit = idx === bestIdx && bestScore > 0;
+          return `${pageHeader}<p class="law-line ${isHit ? 'is-highlighted' : ''}">${escapeHtml(e.line)}</p>`;
+        }).join('')}
+      `;
+      container.querySelector('.js-collapse-law')?.addEventListener('click', renderExcerpt);
+      container.querySelector('.law-line.is-highlighted')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
+
+    renderExcerpt();
+    return { title: `${act.title} • strona ${hitPage} z ${totalPages}`, act };
+  }
+
+  if (!rawSection) {
+    const attachPage = act.attachmentPages
+      ? ((ref.tabela && act.attachmentPages[`tabela_${ref.tabela}`]) ||
+         (ref.zalacznik && act.attachmentPages[`zalacznik_${ref.zalacznik}`]) ||
+         null)
+      : null;
+    const attachLabel = attachPage && act.totalPages ? `strona ${attachPage} z ${act.totalPages}` : pageLabel;
+    container.innerHTML = `
+      <div class="law-notice" style="margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+        <span><strong>${escapeHtml(act.title)}</strong>${attachLabel ? ` • 📄 <strong>Źródło: ${attachLabel}</strong>` : ''}</span>
+        <div style="display:flex; gap:6px; flex-wrap:wrap">${pdfBtnHtml}${extraIsapBtnHtml}</div>
+      </div>
+      ${attachLabel
+        ? `<p class="muted-text">Odniesienie do <strong>${escapeHtml(ref.label || legalBasis)}</strong> znajduje się na <strong>${attachLabel}</strong> w powyższym dokumencie PDF.</p>`
+        : `<p class="muted-text">Nie znaleziono konkretnego artykułu/paragrafu dla „${escapeHtml(ref.label || legalBasis)}”. Możesz otworzyć pełny PDF powyżej.</p>`}
+    `;
+    return { title: attachLabel ? `${act.title} • ${attachLabel}` : act.title, act };
+  }
+
+  const lines = rawSection.split('\n');
+  const ustPrefix = ref.ust ? new RegExp(`^${ref.ust}\\.\\s`) : null;
+  const pktPrefix = ref.pkt ? new RegExp(`^${ref.pkt}\\)\\s`) : null;
+  const hitIndices = [];
+  lines.forEach((line, idx) => {
+    if ((ustPrefix && ustPrefix.test(line)) || (pktPrefix && pktPrefix.test(line))) {
+      hitIndices.push(idx);
+    }
+  });
+
+  if (hitIndices.length === 0 && q && lines.length > 6) {
+    const stems = buildSearchStems(legalBasis, q);
+    let bestLineIdx = -1;
+    let bestLineScore = 0;
+    lines.forEach((line, idx) => {
+      const lowLine = line.toLowerCase();
+      let sc = 0;
+      for (const s of stems) {
+        if (lowLine.includes(s.stem)) sc += s.weight;
+      }
+      if (sc > bestLineScore) {
+        bestLineScore = sc;
+        bestLineIdx = idx;
+      }
+    });
+    if (bestLineIdx >= 0) hitIndices.push(bestLineIdx);
+  }
+
+  const hitSet = new Set(hitIndices);
+  const renderFullSection = () => {
+    container.innerHTML = `
+      <div class="law-notice" style="margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+        <span>${isMulti ? `<strong>${escapeHtml(act.title)}</strong> • ` : ''}${pageLabel ? `📄 <strong>Źródło: ${pageLabel}</strong> • ` : ''}Pełny tekst przepisu (${lines.length} linii)</span>
+        <div style="display:flex; gap:6px; flex-wrap:wrap">
+          ${isMulti ? `${pdfBtnHtml}${extraIsapBtnHtml}` : extraIsapBtnHtml}
+          ${hitIndices.length > 0 && lines.length > 8 ? `<button type="button" class="btn btn-secondary btn-sm js-collapse-law">Pokaż tylko cytat</button>` : ''}
+        </div>
+      </div>
+      ${lines.map((line, idx) => `<p class="law-line ${hitSet.has(idx) ? 'is-highlighted' : ''}">${escapeHtml(line)}</p>`).join('')}
+    `;
+    container.querySelector('.js-collapse-law')?.addEventListener('click', renderExcerptSection);
+    container.querySelector('.law-line.is-highlighted')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+
+  const renderExcerptSection = () => {
+    const firstHit = hitIndices[0];
+    const lastHit = hitIndices[hitIndices.length - 1];
+    const sliceStart = Math.max(1, firstHit);
+    let sliceEnd = lastHit;
+    while (sliceEnd + 1 < lines.length && sliceEnd - sliceStart < 8 && !/^\d+[\.\)]\s/.test(lines[sliceEnd + 1])) {
+      sliceEnd++;
+    }
+    const shown = [0];
+    for (let i = sliceStart; i <= sliceEnd; i++) {
+      if (i !== 0) shown.push(i);
+    }
+    container.innerHTML = `
+      <div class="law-notice" style="margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+        <span>${isMulti ? `<strong>${escapeHtml(act.title)}</strong> • ` : ''}${pageLabel ? `📄 <strong>Źródło: ${pageLabel}</strong> (dopasowany fragment)` : 'Dopasowany fragment przepisu'}</span>
+        <div style="display:flex; gap:6px; flex-wrap:wrap">
+          ${isMulti ? `${pdfBtnHtml}${extraIsapBtnHtml}` : extraIsapBtnHtml}
+          <button type="button" class="btn btn-secondary btn-sm js-expand-law">Pokaż cały przepis (${lines.length} linii)</button>
+        </div>
+      </div>
+      ${shown.map(idx => `<p class="law-line ${hitSet.has(idx) ? 'is-highlighted' : ''}">${escapeHtml(lines[idx])}</p>`).join('')}
+    `;
+    container.querySelector('.js-expand-law')?.addEventListener('click', renderFullSection);
+  };
+
+  if (hitIndices.length > 0 && lines.length > 8) {
+    renderExcerptSection();
+  } else {
+    renderFullSection();
+  }
+
+  return { title: pageLabel ? `${act.title} • ${pageLabel}` : act.title, act };
+}
+
+async function openLawModal(legalBasis, questionId = null) {
   if (!state.isAdmin) return;
   const modal = document.getElementById('lawModal');
   const titleEl = document.getElementById('lawModalTitle');
@@ -2194,67 +2496,40 @@ async function openLawModal(legalBasis) {
   bodyEl.innerHTML = '<div class="loading-box">Ładowanie przepisu...</div>';
   modal.classList.remove('hidden');
 
+  const q = questionId
+    ? state.questions.find(x => String(x.id) === String(questionId))
+    : (state.view === 'study' ? state.study.pool[state.study.index] : null);
+
   const laws = await loadLawsData();
-  const ref = parseLegalReference(legalBasis);
-  const znakiDriveUrl = 'https://drive.google.com/file/d/12ecPRiQyslR18lANh052NJ7FZbWjlIYv/view';
+  const refs = parseLegalReferences(legalBasis);
 
-  if (ref.actKey === 'Znaki') {
-    subEl.textContent = 'Rozporządzenie ws. znaków i sygnałów drogowych (Dz.U. 2019 poz. 2310 / 2311)';
-    driveLinkEl.href = znakiDriveUrl;
-    driveLinkEl.textContent = 'Pełny PDF (Drive) ↗';
-    driveLinkEl.classList.remove('hidden');
-    bodyEl.innerHTML = `
-      <div class="law-notice">
-        Przepisy dotyczące znaków i sygnałów drogowych zawierają szczegółowe ilustracje tablic i znaków.
-        Otwórz pełny dokument z rysunkami na Google Drive (konto prywatne <strong>marerye61@gmail.com</strong>), aby zobaczyć grafikę znaku z <strong>${escapeHtml(legalBasis)}</strong>.
-      </div>
-    `;
+  if (refs.length === 1) {
+    const res = renderLawRefBlock(bodyEl, refs[0], laws, legalBasis, q, false);
+    if (res && res.act) {
+      subEl.textContent = res.title;
+      if (res.act.driveUrl) {
+        driveLinkEl.href = res.act.driveUrl;
+        driveLinkEl.textContent = res.act.driveUrl.includes('sejm.gov.pl') ? 'Pełny PDF (ISAP) ↗' : 'Pełny PDF (Drive) ↗';
+        driveLinkEl.classList.remove('hidden');
+      } else {
+        driveLinkEl.classList.add('hidden');
+      }
+    } else {
+      subEl.textContent = refs[0].actKey ? 'Brak zindeksowanego tekstu' : 'Zagadnienie ogólne / metodyka / technika jazdy';
+      driveLinkEl.classList.add('hidden');
+    }
     return;
   }
 
-  if (!ref.actKey) {
-    subEl.textContent = 'Zagadnienie ogólne / metodyka / technika jazdy';
-    driveLinkEl.classList.add('hidden');
-    bodyEl.innerHTML = `<p class="muted-text">To pytanie odwołuje się do zagadnienia ogólnego („${escapeHtml(legalBasis)}”), a nie do konkretnego artykułu aktu prawnego.</p>`;
-    return;
-  }
-
-  const act = laws && laws[ref.actKey];
-  if (!act) {
-    subEl.textContent = 'Brak zindeksowanego tekstu dla tego odniesienia';
-    driveLinkEl.classList.add('hidden');
-    bodyEl.innerHTML = `<p class="muted-text">Nie znaleziono automatycznego dopasowania dla „${escapeHtml(legalBasis)}” w lokalnej bazie aktów prawnych.</p>`;
-    return;
-  }
-
-  subEl.textContent = act.title;
-  if (act.driveUrl) {
-    driveLinkEl.href = act.driveUrl;
-    driveLinkEl.textContent = act.driveUrl.includes('sejm.gov.pl') ? 'Pełny PDF (ISAP) ↗' : 'Pełny PDF (Drive) ↗';
-    driveLinkEl.classList.remove('hidden');
-  } else {
-    driveLinkEl.classList.add('hidden');
-  }
-
-  const rawSection = ref.secKey ? act.sections[ref.secKey] : null;
-  if (!rawSection) {
-    bodyEl.innerHTML = `<p class="muted-text">Nie znaleziono konkretnego artykułu/paragrafu dla „${escapeHtml(legalBasis)}”. Możesz otworzyć pełny PDF przyciskiem powyżej.</p>`;
-    return;
-  }
-
-  const lines = rawSection.split('\n');
-  const ustPrefix = ref.ust ? new RegExp(`^${ref.ust}\\.\\s`) : null;
-  const pktPrefix = ref.pkt ? new RegExp(`^${ref.pkt}\\)\\s`) : null;
-
-  bodyEl.innerHTML = lines.map(line => {
-    const isHit = (ustPrefix && ustPrefix.test(line)) || (pktPrefix && pktPrefix.test(line));
-    return `<p class="law-line ${isHit ? 'is-highlighted' : ''}">${escapeHtml(line)}</p>`;
-  }).join('');
-
-  const highlighted = bodyEl.querySelector('.law-line.is-highlighted');
-  if (highlighted) {
-    highlighted.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }
+  subEl.textContent = `Powiązane podstawy prawne (${refs.length}) — linki do każdego dokumentu poniżej`;
+  driveLinkEl.classList.add('hidden');
+  bodyEl.innerHTML = '';
+  refs.forEach((ref, idx) => {
+    const block = document.createElement('div');
+    if (idx > 0) block.style.cssText = 'margin-top:16px; padding-top:14px; border-top:1px solid var(--border);';
+    bodyEl.appendChild(block);
+    renderLawRefBlock(block, ref, laws, legalBasis, q, true);
+  });
 }
 
 function renderAdminHub() {

@@ -38,7 +38,7 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        if (RunStartupUpdateCheck())
+        if (Environment.GetEnvironmentVariable("APKA_DEV") != "1" && RunStartupUpdateCheck())
         {
             return;
         }
@@ -350,14 +350,18 @@ del /q ""%~f0"" >NUL 2>&1
     private sealed class MainForm : Form
     {
         private readonly WebView2 _webView;
+        private readonly WebView2? _mobileWebView;
         private readonly string _url;
+        private readonly bool _isDev = Environment.GetEnvironmentVariable("APKA_DEV") == "1";
 
         public MainForm(string url)
         {
             _url = url;
-            Text = "Apka-Instruktor — Baza Pytań PoRD (PC)";
-            Width = 1280;
-            Height = 860;
+            Text = _isDev
+                ? "Apka-Instruktor — Kopia lokalna (PC + Podgląd Android)"
+                : "Apka-Instruktor — Baza Pytań PoRD (PC)";
+            Width = _isDev ? 1560 : 1280;
+            Height = _isDev ? 900 : 860;
             MinimumSize = new Size(920, 640);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(15, 23, 42);
@@ -370,19 +374,66 @@ del /q ""%~f0"" >NUL 2>&1
             };
             Controls.Add(_webView);
 
+            if (_isDev)
+            {
+                var mobileHost = new Panel
+                {
+                    Dock = DockStyle.Right,
+                    Width = 428,
+                    Padding = new Padding(8, 0, 8, 8),
+                    BackColor = Color.FromArgb(9, 14, 26)
+                };
+                var mobileHeader = new Panel
+                {
+                    Dock = DockStyle.Top,
+                    Height = 36,
+                    BackColor = Color.FromArgb(9, 14, 26)
+                };
+                var mobileLabel = new Label
+                {
+                    Text = "📱 Podgląd Android (412 px)",
+                    ForeColor = Color.FromArgb(203, 213, 225),
+                    Dock = DockStyle.Left,
+                    Width = 240,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+                };
+                var reloadBtn = new Button
+                {
+                    Text = "🔄 Odśwież",
+                    Dock = DockStyle.Right,
+                    Width = 96,
+                    FlatStyle = FlatStyle.Flat,
+                    ForeColor = Color.FromArgb(248, 250, 252),
+                    BackColor = Color.FromArgb(30, 41, 59),
+                    Cursor = Cursors.Hand
+                };
+                reloadBtn.FlatAppearance.BorderColor = Color.FromArgb(51, 65, 85);
+                mobileHeader.Controls.Add(mobileLabel);
+                mobileHeader.Controls.Add(reloadBtn);
+
+                _mobileWebView = new WebView2
+                {
+                    Dock = DockStyle.Fill,
+                    DefaultBackgroundColor = Color.FromArgb(15, 23, 42)
+                };
+                reloadBtn.Click += (_, _) => { try { _mobileWebView.Reload(); } catch { } };
+
+                mobileHost.Controls.Add(_mobileWebView);
+                mobileHost.Controls.Add(mobileHeader);
+                Controls.Add(mobileHost);
+            }
+
             Load += async (_, _) => await InitWebViewAsync();
         }
 
-        private async Task InitWebViewAsync()
+        private async Task ConfigureWebViewAsync(WebView2 wv, CoreWebView2Environment env, string desktopJson)
         {
-            string userDataFolder = Path.Combine(AppDataDir, "webview2_data");
-            Directory.CreateDirectory(userDataFolder);
-            var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
-            await _webView.EnsureCoreWebView2Async(env);
-            _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-            _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
-            _webView.CoreWebView2.Settings.IsBuiltInErrorPageEnabled = true;
-            _webView.CoreWebView2.NewWindowRequested += (_, args) =>
+            await wv.EnsureCoreWebView2Async(env);
+            wv.CoreWebView2.Settings.AreDefaultContextMenusEnabled = _isDev;
+            wv.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            wv.CoreWebView2.Settings.IsBuiltInErrorPageEnabled = true;
+            wv.CoreWebView2.NewWindowRequested += (_, args) =>
             {
                 if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
                     (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
@@ -396,21 +447,33 @@ del /q ""%~f0"" >NUL 2>&1
                     catch { }
                 }
             };
-            _webView.CoreWebView2.WebMessageReceived += (_, args) =>
+            wv.CoreWebView2.WebMessageReceived += (_, args) =>
             {
                 if (args.TryGetWebMessageAsString() == "check-update")
                 {
                     _ = Task.Run(() => CheckForUpdatesAsync(this, manual: true));
                 }
             };
+            await wv.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync($"window.ApkaDesktop = {desktopJson};");
+            wv.Source = new Uri(_url);
+        }
+
+        private async Task InitWebViewAsync()
+        {
+            string userDataFolder = Path.Combine(AppDataDir, "webview2_data");
+            Directory.CreateDirectory(userDataFolder);
+            var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
             string desktopJson = JsonSerializer.Serialize(new
             {
                 platform = "windows",
                 deviceId = GetMachineGuid(),
                 deviceLabel = Environment.MachineName
             });
-            await _webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync($"window.ApkaDesktop = {desktopJson};");
-            _webView.Source = new Uri(_url);
+            await ConfigureWebViewAsync(_webView, env, desktopJson);
+            if (_mobileWebView != null)
+            {
+                await ConfigureWebViewAsync(_mobileWebView, env, desktopJson);
+            }
         }
 
         private static string GetMachineGuid()
