@@ -1895,3 +1895,157 @@ input:focus, select:focus {
     justify-content: space-between;
   }
 }
+
+/* Admin 2-Module Hub, Videos & Law Reader */
+.admin-hub-wrap {
+  max-width: 860px;
+  margin: 12px auto;
+}
+
+.admin-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 680px) {
+  .admin-hub-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.admin-hub-card {
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.admin-hub-card:hover {
+  border-color: var(--primary);
+  transform: translateY(-2px);
+}
+
+.admin-hub-icon {
+  font-size: 30px;
+}
+
+.admin-hub-cta {
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.videos-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .videos-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.video-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.video-card.is-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.video-card-title {
+  font-weight: 700;
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+
+.video-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.video-embed-frame {
+  position: relative;
+  width: 100%;
+  padding-top: 56.25%;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #000;
+}
+
+.video-embed-frame iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.law-link-btn {
+  cursor: pointer;
+  border: 1px solid rgba(59, 130, 246, 0.45);
+}
+
+.law-link-btn:hover {
+  filter: brightness(1.1);
+}
+
+.law-inline-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.law-modal-content {
+  width: min(820px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.law-modal-body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  font-size: calc(14px * var(--font-scale));
+  line-height: 1.6;
+}
+
+.law-line {
+  margin: 0 0 8px;
+}
+
+.law-line.is-highlighted {
+  background: rgba(59, 130, 246, 0.16);
+  border-left: 3px solid var(--primary);
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.law-notice {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+}

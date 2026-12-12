@@ -67,7 +67,7 @@
         <button id="backToLoginBtn" type="button" class="auth-link-btn" style="margin-top: 12px;">Wróć do logowania</button>
       </div>
 
-      <p class="auth-footer">Dostęp wyłącznie dla użytkowników z kontem przypisanym przez administratora. • Wersja 1.0.12</p>
+      <p class="auth-footer">Dostęp wyłącznie dla użytkowników z kontem przypisanym przez administratora. • Wersja 1.0.15</p>
     </div>
   </div>
 
@@ -88,11 +88,14 @@
         <button class="nav-btn" data-view="browse">🔍 Baza</button>
       </nav>
 
-      <button id="settingsBtn" class="settings-trigger" type="button" title="Ustawienia i konto" aria-label="Ustawienia i konto">
+      <div class="topbar-right" style="display:flex; align-items:center; gap:8px;">
+        <button id="adminModuleSwitchBtn" class="btn btn-secondary btn-sm hidden" type="button" title="Przełącz moduł (Pytania / Filmy)">⇄ Moduły</button>
+        <button id="settingsBtn" class="settings-trigger" type="button" title="Ustawienia i konto" aria-label="Ustawienia i konto">
         <span id="userAvatar" class="user-avatar">U</span>
         <span id="userBadge" class="user-name-label hidden"></span>
         <span class="settings-gear" aria-hidden="true">⚙️</span>
       </button>
+      </div>
     </header>
 
     <main id="mainContent" class="main-content">
@@ -159,7 +162,7 @@
             </button>
             <button id="checkUpdateBtn" class="settings-action-btn" type="button">
               <span>🔄 Sprawdź aktualizacje</span>
-              <span class="muted-text">v1.0.14</span>
+              <span class="muted-text">v1.0.15</span>
             </button>
             <button id="adminNavBtn" class="settings-action-btn hidden" type="button">
               <span>🛡️ Panel Admina</span>
@@ -180,7 +183,7 @@
         </div>
 
         <div class="settings-footer-info">
-          Baza 2412 pytań (stan prawny 2026) • v1.0.14
+          Baza 2412 pytań (stan prawny 2026) • v1.0.15
         </div>
       </div>
     </div>
@@ -244,6 +247,24 @@
           <button id="confirmModalOkBtn" class="btn btn-danger" type="button">Potwierdź</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal czytnika przepisów (Admin) -->
+  <div id="lawModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="lawModalTitle">
+    <div class="modal-backdrop" id="lawModalBackdrop"></div>
+    <div class="modal-content law-modal-content">
+      <div class="modal-header">
+        <div>
+          <div id="lawModalTitle" class="modal-title">Podstawa prawna</div>
+          <div id="lawModalSubtitle" class="muted-text" style="font-size:12px"></div>
+        </div>
+        <div class="modal-actions">
+          <a id="lawModalDriveLink" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener">Pełny PDF (Drive) ↗</a>
+          <button id="lawModalCloseBtn" class="btn btn-secondary btn-sm" type="button" aria-label="Zamknij">✕</button>
+        </div>
+      </div>
+      <div id="lawModalBody" class="law-modal-body"></div>
     </div>
   </div>
 

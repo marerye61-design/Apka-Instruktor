@@ -10,7 +10,10 @@ const state = {
     favorites: []
   },
   isAdmin: false,
-  view: 'home', // 'home' | 'study' | 'exam' | 'browse' | 'admin'
+  laws: null,
+  videoSearch: '',
+  activeVideoId: null,
+  view: 'home', // 'adminHub' | 'home' | 'study' | 'exam' | 'browse' | 'videos' | 'admin'
   categoryOrder: 'sequential', // 'sequential' | 'random'
   study: {
     filter: 'ALL', // 'ALL' | 'UNSEEN' | 'MISTAKES' | 'WITH_IMAGES' | 'CATEGORY'
@@ -265,6 +268,8 @@ function showAppShell(loginName) {
     settingsUserNameEl.textContent = `Zalogowano jako ${displayName}`;
   }
   if (adminNavBtnEl) adminNavBtnEl.classList.toggle('hidden', !state.isAdmin);
+  const adminModuleSwitchBtn = document.getElementById('adminModuleSwitchBtn');
+  if (adminModuleSwitchBtn) adminModuleSwitchBtn.classList.toggle('hidden', !state.isAdmin);
   if (changePasswordBtnEl) changePasswordBtnEl.classList.remove('hidden');
   if (logoutBtnEl) logoutBtnEl.classList.remove('hidden');
 }
@@ -285,6 +290,8 @@ async function handleLogout(errorMessage) {
   state.byId = new Map();
   state.categories = [];
   state.isAdmin = false;
+  state.laws = null;
+  state.activeVideoId = null;
   state.progress = { answered: {}, lastQuestionId: 1, examHistory: [], favorites: [] };
   state.view = 'home';
   state.study.pool = [];
@@ -351,7 +358,12 @@ async function loadAuthenticatedApp() {
   }
 
   bindGlobalEvents();
-  setView('home');
+  if (state.isAdmin) {
+    loadLawsData();
+    setView('adminHub');
+  } else {
+    setView('home');
+  }
 }
 
 async function init() {
@@ -668,6 +680,10 @@ function evaluateAnswer(q, selectedSet) {
 function setView(view) {
   window.apkaAuth.touchActivity();
   state.view = view;
+  const hideQuestionNav = view === 'adminHub' || view === 'videos';
+  document.querySelectorAll('.topnav, #mobileBottomNav').forEach(el => {
+    el.classList.toggle('hidden', hideQuestionNav);
+  });
   document.querySelectorAll('.nav-btn[data-view]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
@@ -678,7 +694,24 @@ function setView(view) {
 function bindGlobalEvents() {
   if (globalEventsBound) return;
   globalEventsBound = true;
-  document.getElementById('brandHome').addEventListener('click', () => setView('home'));
+  document.getElementById('brandHome').addEventListener('click', () => setView(state.isAdmin ? 'adminHub' : 'home'));
+  const adminModuleSwitchBtn = document.getElementById('adminModuleSwitchBtn');
+  if (adminModuleSwitchBtn) {
+    adminModuleSwitchBtn.addEventListener('click', () => setView('adminHub'));
+  }
+  const lawModal = document.getElementById('lawModal');
+  if (lawModal) {
+    const closeLaw = () => lawModal.classList.add('hidden');
+    document.getElementById('lawModalBackdrop').addEventListener('click', closeLaw);
+    document.getElementById('lawModalCloseBtn').addEventListener('click', closeLaw);
+  }
+  document.addEventListener('click', e => {
+    const lawTrigger = e.target.closest('[data-law-basis]');
+    if (lawTrigger && state.isAdmin) {
+      e.stopPropagation();
+      openLawModal(lawTrigger.dataset.lawBasis);
+    }
+  });
   document.querySelectorAll('.nav-btn[data-view]').forEach(btn => {
     btn.addEventListener('click', () => {
       const v = btn.dataset.view;
@@ -1162,6 +1195,14 @@ function formatTime(totalSec) {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+function renderLegalBasisBadge(legalBasis, className = 'badge badge-primary') {
+  if (!legalBasis) return '';
+  if (state.isAdmin) {
+    return `<button type="button" class="${className} law-link-btn" data-law-basis="${escapeHtml(legalBasis)}" title="Kliknij, aby otworzyć treść przepisu">📖 ${escapeHtml(legalBasis)}</button>`;
+  }
+  return `<span class="${className}">${escapeHtml(legalBasis)}</span>`;
+}
+
 function renderExplanationHtml(q, includeOptionText = false) {
   const correctSet = new Set(q.correctAnswers || []);
   const hasReasons = Boolean(q.reasonA || q.reasonB || q.reasonC);
@@ -1183,7 +1224,7 @@ function renderExplanationHtml(q, includeOptionText = false) {
 
   return `
     <div class="explanation-box">
-      <h4>Uzasadnienie prawne • ${escapeHtml(q.legalBasis || 'PoRD')}</h4>
+      <h4>Uzasadnienie prawne • ${state.isAdmin && q.legalBasis ? `<button type="button" class="law-inline-link" data-law-basis="${escapeHtml(q.legalBasis)}">📖 ${escapeHtml(q.legalBasis)}</button>` : escapeHtml(q.legalBasis || 'PoRD')}</h4>
       ${items}
       ${q.ruleComment ? `<div class="rule-comment"><strong>Komentarz przepisu:</strong> ${escapeHtml(q.ruleComment)}</div>` : ''}
       ${!hasReasons && q.explanation ? `<div class="muted-text" style="margin-top:8px; white-space:pre-line">${escapeHtml(q.explanation)}</div>` : ''}
@@ -1192,11 +1233,13 @@ function renderExplanationHtml(q, includeOptionText = false) {
 }
 
 function render() {
-  if (state.view === 'home') renderHome();
+  if (state.view === 'adminHub') renderAdminHub();
+  else if (state.view === 'home') renderHome();
   else if (state.view === 'study') renderStudy();
   else if (state.view === 'exam') renderExam();
   else if (state.view === 'browse') renderBrowse();
   else if (state.view === 'favorites') renderFavorites();
+  else if (state.view === 'videos') renderVideos();
   else if (state.view === 'admin') renderAdmin();
 }
 
@@ -1440,7 +1483,7 @@ function renderStudy() {
         <div>
           <div class="question-meta">
             <span class="badge">Dział: ${escapeHtml(q.category)}</span>
-            ${state.study.checked && q.legalBasis ? `<span class="badge badge-primary">${escapeHtml(q.legalBasis)}</span>` : ''}
+            ${state.study.checked && q.legalBasis ? renderLegalBasisBadge(q.legalBasis) : ''}
           </div>
           <div class="question-text">${escapeHtml(q.question)}</div>
           <div class="shortcuts-hint">
@@ -1844,7 +1887,7 @@ function updateBrowseResults() {
               <div class="toolbar-group">
                 <span class="badge">Nr ${q.id}</span>
                 <span class="badge">${escapeHtml(q.category)}</span>
-                ${q.legalBasis ? `<span class="badge badge-primary">${escapeHtml(q.legalBasis)}</span>` : ''}
+                ${q.legalBasis ? renderLegalBasisBadge(q.legalBasis) : ''}
                 ${q.imageFile ? `<span class="badge badge-warning">Grafika</span>` : ''}
                 ${st ? `<span class="badge ${st.correct ? 'badge-success' : 'badge-danger'}">${st.correct ? 'Zaliczone' : 'Błędne'}</span>` : ''}
               </div>
@@ -2074,6 +2117,265 @@ async function renderAdmin() {
   } catch (err) {
     mainEl.innerHTML = `<div class="card"><h3>Panel Admina</h3><p>${escapeHtml(err.message)}</p></div>`;
   }
+}
+
+const ADMIN_VIDEOS = [
+  { id: '01', driveId: '1htjVZGjNjsRgdju1FDakVzaIkdfhgPGO', title: '01. Podstawy', desc: 'Wprowadzenie do kursu i rola instruktora oraz egzaminatora', size: '325 MB' },
+  { id: '02', driveId: '12NMs3F1qLqmISuBV2kuJDD0Ofi-86Nek', title: '02. Test', desc: 'Omówienie zasad części teoretycznej i rozwiązywania testów', size: '118 MB' },
+  { id: '03', driveId: '1sEAXRSgaGR42mAwPyuPAJDDSGsmlkP0S', title: '03. Pokaz zajęć teoretycznych', desc: 'Wzór prowadzenia wykładu i prezentacji tematu', size: '337 MB' },
+  { id: '04', driveId: '1rPDxO2-9sRqxOqC_6bjqxbZ00voh9UiE', title: '04. Ćwiczenia do pokazu', desc: 'Praktyczne ćwiczenia z metodyki nauczania', size: '281 MB' },
+  { id: '05', driveId: '1PycdQ5WSImoDaW_gQf8zjYfGaoGlQz-q', title: '05. Podstawy do części trzeciej', desc: 'Przygotowanie do części praktycznej na placu i w ruchu', size: '105 MB' },
+  { id: '06', driveId: '1uwW07CgcVkFX0loECOiyGHqEoR95UsL2', title: '06. Zadanie nr 1 na placu (Cz. 1)', desc: 'Przygotowanie do jazdy, sprawdzenie płynów i świateł', size: '961 MB' },
+  { id: '07', driveId: '1NtcynDT4lEGz65IXf1l-6TkAVQCWE-55', title: '07. Zadanie nr 1 na placu (Cz. 2)', desc: 'Ustawienie fotela, lusterek, pasów i ruszanie', size: '840 MB' },
+  { id: '08', driveId: '1X4idbTVOxvYQeZ_zlclm2_1fZGoTU1MH', title: '08. Zadanie nr 2 na placu', desc: 'Jazda pasem ruchu do przodu i do tyłu (łuk)', size: '1006 MB' },
+  { id: '09', driveId: '1Nhx_z99nTkPfYLqnqT5G2p_kiTrNoGYv', title: '09. Zadanie nr 3 na placu', desc: 'Ruszanie z miejsca do przodu na wzniesieniu (górka)', size: '342 MB' },
+  { id: '10', driveId: '1ofuFCC1S5Iyp6Ntz-IuAvnFZyTn2m9r9', title: '10. Egzamin na mieście', desc: 'Zadania w ruchu drogowym, ocena błędów i trasa', size: '1016 MB' },
+  { id: '11', driveId: '1eWU1_E9AK12AoBLdcW808oynVhNvBWhR', title: '11. Ćwiczenia do egzaminu praktycznego', desc: 'Najczęstsze błędy i wskazówki egzaminacyjne', size: '296 MB' }
+];
+
+const ADMIN_DOCS = [
+  { driveId: '1STGA9PsdHFo2TBbIinwMweEvcLD2rHS4', title: '1. Rozporządzenie ws. egzaminowania', desc: 'Pełny tekst rozporządzenia (PDF)' },
+  { driveId: '1msCSRSI5gUZVcsiIrq1LDVD0yUb4HRas', title: '2. Tematy do pokazu przeprowadzenia zajęć', desc: 'Wykaz tematów na egzamin teoretyczny/pokaz (PDF)' },
+  { driveId: '1VeUvVqZQu4mnwnxBDHbDr9LKf4GQ4eL1', title: '3. Zadanie egzaminacyjne na placu manewrowym', desc: 'Kryteria i opis zadań na placu (PDF)' },
+  { driveId: '1byB0GJ7FPt4-1iEf5pAsgfVYlO4D9Vhm', title: '4. Zadanie egzaminacyjne w ruchu drogowym', desc: 'Kryteria oceny jazdy w ruchu miejskim (PDF)' }
+];
+
+async function loadLawsData() {
+  if (state.laws) return state.laws;
+  try {
+    const res = await fetch('/laws.json');
+    if (res.ok) {
+      state.laws = await res.json();
+    }
+  } catch {
+    state.laws = null;
+  }
+  return state.laws;
+}
+
+function parseLegalReference(basis) {
+  const text = String(basis || '');
+  const low = text.toLowerCase();
+  let actKey = 'PoRD';
+  if (low.includes('kierujących') || low.includes('uokp')) actKey = 'UoKP';
+  else if (low.includes('szkolen')) actKey = 'Szkolenie';
+  else if (low.includes('egzamin')) actKey = 'Egzaminowanie';
+  else if (low.includes('znaków') || low.includes('znaki') || low.includes('2310') || low.includes('2311')) actKey = 'Znaki';
+
+  const artMatch = text.match(/Art\.\s*(\d+[a-z]*)/i);
+  const parMatch = text.match(/§\s*(\d+[a-z]*)/i);
+  const ustMatch = text.match(/ust\.\s*(\d+[a-z]*)/i);
+  const pktMatch = text.match(/pkt\s*(\d+[a-z]*)/i);
+
+  return {
+    actKey,
+    secKey: (artMatch ? artMatch[1] : (parMatch ? parMatch[1] : null))?.toLowerCase() || null,
+    ust: ustMatch ? ustMatch[1] : null,
+    pkt: pktMatch ? pktMatch[1] : null
+  };
+}
+
+async function openLawModal(legalBasis) {
+  if (!state.isAdmin) return;
+  const modal = document.getElementById('lawModal');
+  const titleEl = document.getElementById('lawModalTitle');
+  const subEl = document.getElementById('lawModalSubtitle');
+  const driveLinkEl = document.getElementById('lawModalDriveLink');
+  const bodyEl = document.getElementById('lawModalBody');
+  if (!modal || !bodyEl) return;
+
+  titleEl.textContent = legalBasis || 'Podstawa prawna';
+  subEl.textContent = 'Ładowanie tekstu aktu prawnego...';
+  bodyEl.innerHTML = '<div class="loading-box">Ładowanie przepisu...</div>';
+  modal.classList.remove('hidden');
+
+  const laws = await loadLawsData();
+  const ref = parseLegalReference(legalBasis);
+  const znakiDriveUrl = 'https://drive.google.com/file/d/12ecPRiQyslR18lANh052NJ7FZbWjlIYv/view';
+
+  if (ref.actKey === 'Znaki') {
+    subEl.textContent = 'Rozporządzenie ws. znaków i sygnałów drogowych (Dz.U. 2019 poz. 2310 / 2311)';
+    driveLinkEl.href = znakiDriveUrl;
+    driveLinkEl.classList.remove('hidden');
+    bodyEl.innerHTML = `
+      <div class="law-notice">
+        Przepisy dotyczące znaków i sygnałów drogowych zawierają szczegółowe ilustracje tablic i znaków.
+        Otwórz pełny dokument z rysunkami na Google Drive (konto prywatne <strong>marerye61@gmail.com</strong>), aby zobaczyć grafikę znaku z <strong>${escapeHtml(legalBasis)}</strong>.
+      </div>
+    `;
+    return;
+  }
+
+  const act = laws && laws[ref.actKey];
+  if (!act) {
+    subEl.textContent = 'Brak zindeksowanego tekstu dla tego odniesienia';
+    driveLinkEl.classList.add('hidden');
+    bodyEl.innerHTML = `<p class="muted-text">Nie znaleziono automatycznego dopasowania dla „${escapeHtml(legalBasis)}” w lokalnej bazie aktów prawnych.</p>`;
+    return;
+  }
+
+  subEl.textContent = act.title;
+  if (act.driveUrl) {
+    driveLinkEl.href = act.driveUrl;
+    driveLinkEl.classList.remove('hidden');
+  } else {
+    driveLinkEl.classList.add('hidden');
+  }
+
+  const rawSection = ref.secKey ? act.sections[ref.secKey] : null;
+  if (!rawSection) {
+    bodyEl.innerHTML = `<p class="muted-text">Nie znaleziono konkretnego artykułu/paragrafu dla „${escapeHtml(legalBasis)}”. Możesz otworzyć pełny PDF na Google Drive przyciskiem powyżej.</p>`;
+    return;
+  }
+
+  const lines = rawSection.split('\n');
+  const ustPrefix = ref.ust ? new RegExp(`^${ref.ust}\\.\\s`) : null;
+  const pktPrefix = ref.pkt ? new RegExp(`^${ref.pkt}\\)\\s`) : null;
+
+  bodyEl.innerHTML = lines.map(line => {
+    const isHit = (ustPrefix && ustPrefix.test(line)) || (pktPrefix && pktPrefix.test(line));
+    return `<p class="law-line ${isHit ? 'is-highlighted' : ''}">${escapeHtml(line)}</p>`;
+  }).join('');
+
+  const highlighted = bodyEl.querySelector('.law-line.is-highlighted');
+  if (highlighted) {
+    highlighted.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+function renderAdminHub() {
+  if (!state.isAdmin) {
+    setView('home');
+    return;
+  }
+  const st = getStats();
+  mainEl.innerHTML = `
+    <div class="admin-hub-wrap">
+      <div class="card" style="margin-bottom:18px">
+        <h2 style="margin-bottom:6px">Wybierz moduł administratora</h2>
+        <p class="muted-text" style="margin:0">Zwykli użytkownicy widzą wyłącznie moduł pytań. Poniższy wybór jest dostępny tylko dla Twojego konta.</p>
+      </div>
+
+      <div class="admin-hub-grid">
+        <button type="button" class="card admin-hub-card" id="hubGoQuestions">
+          <div class="admin-hub-icon">📘</div>
+          <h3>Baza pytań i egzaminy</h3>
+          <p class="muted-text">Nauka ${st.total} pytań (w tym tryb po kolei, wykluczanie rozwiązanych i klikalne podstawy prawne), egzaminy próbne oraz panel użytkowników.</p>
+          <span class="admin-hub-cta">Otwórz moduł pytań →</span>
+        </button>
+
+        <button type="button" class="card admin-hub-card" id="hubGoVideos">
+          <div class="admin-hub-icon">🎬</div>
+          <h3>Filmy instruktażowe i materiały</h3>
+          <p class="muted-text">11 prywatnych filmów szkoleniowych z Google Drive (od podstaw po egzamin na mieście) oraz 4 dokumenty PDF z folderu FilmyInstruktor.</p>
+          <span class="admin-hub-cta">Otwórz bibliotekę wideo →</span>
+        </button>
+      </div>
+    </div>
+  `;
+  document.getElementById('hubGoQuestions').addEventListener('click', () => setView('home'));
+  document.getElementById('hubGoVideos').addEventListener('click', () => setView('videos'));
+}
+
+function renderVideos() {
+  if (!state.isAdmin) {
+    setView('home');
+    return;
+  }
+  const q = state.videoSearch.trim().toLowerCase();
+  const filteredVideos = ADMIN_VIDEOS.filter(v => !q || (v.title + ' ' + v.desc).toLowerCase().includes(q));
+  const activeVideo = ADMIN_VIDEOS.find(v => v.id === state.activeVideoId) || null;
+
+  mainEl.innerHTML = `
+    <div class="study-toolbar">
+      <div class="toolbar-group">
+        <button type="button" class="btn btn-secondary btn-sm" id="btnVideosBackHub">← Wróć do wyboru modułu</button>
+        <span class="badge badge-primary">Prywatne · konto Google</span>
+      </div>
+      <div class="toolbar-group">
+        <input type="text" id="videoSearchInput" class="admin-date-input" placeholder="Szukaj filmu (np. plac, egzamin)..." value="${escapeHtml(state.videoSearch)}" style="min-width:220px" />
+      </div>
+    </div>
+
+    ${activeVideo ? `
+      <div class="card" style="margin-bottom:16px">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px">
+          <div>
+            <strong>${escapeHtml(activeVideo.title)}</strong>
+            <div class="muted-text" style="font-size:12px">${escapeHtml(activeVideo.desc)} • ${escapeHtml(activeVideo.size)}</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap">
+            <a class="btn btn-primary btn-sm" href="https://drive.google.com/file/d/${activeVideo.driveId}/view" target="_blank" rel="noopener">Otwórz w Google Drive ↗</a>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCloseActiveVideo">Zamknij odtwarzacz</button>
+          </div>
+        </div>
+        <div class="video-embed-frame">
+          <iframe src="https://drive.google.com/file/d/${activeVideo.driveId}/preview" allow="autoplay; fullscreen" allowfullscreen></iframe>
+        </div>
+      </div>
+    ` : ''}
+
+    <div class="card" style="margin-bottom:16px">
+      <h3 style="margin-bottom:10px">Filmy instruktażowe (${filteredVideos.length} / ${ADMIN_VIDEOS.length})</h3>
+      <div class="videos-grid">
+        ${filteredVideos.map(v => `
+          <div class="video-card ${state.activeVideoId === v.id ? 'is-active' : ''}">
+            <div class="video-card-body">
+              <div class="video-card-title">${escapeHtml(v.title)}</div>
+              <div class="muted-text" style="font-size:13px">${escapeHtml(v.desc)}</div>
+              <div class="muted-text" style="font-size:12px; margin-top:4px">Rozmiar: ${escapeHtml(v.size)}</div>
+            </div>
+            <div class="video-card-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-play-video="${v.id}">▶ Odtwórz</button>
+              <a class="btn btn-secondary btn-sm" href="https://drive.google.com/file/d/${v.driveId}/view" target="_blank" rel="noopener">Drive ↗</a>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-bottom:10px">Dokumenty i instrukcje PDF (${ADMIN_DOCS.length})</h3>
+      <div class="videos-grid">
+        ${ADMIN_DOCS.map(d => `
+          <div class="video-card">
+            <div class="video-card-body">
+              <div class="video-card-title">📄 ${escapeHtml(d.title)}</div>
+              <div class="muted-text" style="font-size:13px">${escapeHtml(d.desc)}</div>
+            </div>
+            <div class="video-card-actions">
+              <a class="btn btn-secondary btn-sm" href="https://drive.google.com/file/d/${d.driveId}/view" target="_blank" rel="noopener">Otwórz PDF ↗</a>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btnVideosBackHub').addEventListener('click', () => setView('adminHub'));
+  const searchEl = document.getElementById('videoSearchInput');
+  searchEl.addEventListener('input', e => {
+    state.videoSearch = e.target.value;
+    renderVideos();
+    const restored = document.getElementById('videoSearchInput');
+    if (restored) {
+      restored.focus();
+      restored.setSelectionRange(restored.value.length, restored.value.length);
+    }
+  });
+  const closeVidBtn = document.getElementById('btnCloseActiveVideo');
+  if (closeVidBtn) {
+    closeVidBtn.addEventListener('click', () => {
+      state.activeVideoId = null;
+      renderVideos();
+    });
+  }
+  mainEl.querySelectorAll('[data-play-video]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.activeVideoId = btn.dataset.playVideo;
+      renderVideos();
+    });
+  });
 }
 
 init();
