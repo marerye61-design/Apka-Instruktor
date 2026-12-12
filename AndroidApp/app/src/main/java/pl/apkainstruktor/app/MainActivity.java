@@ -125,8 +125,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        webView.loadUrl("https://appassets.androidplatform.net/index.html");
-
+        webView.setBackgroundColor(0xFF0C1322);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -139,22 +138,34 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        checkForUpdates(false);
+        checkForUpdates(false, () -> runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed() && webView != null && webView.getUrl() == null) {
+                webView.loadUrl("https://appassets.androidplatform.net/index.html");
+            }
+        }));
     }
 
     private void checkForUpdates(boolean manual) {
+        checkForUpdates(manual, null);
+    }
+
+    private void checkForUpdates(boolean manual, @Nullable Runnable onProceed) {
+        Runnable proceed = () -> {
+            if (onProceed != null) onProceed.run();
+        };
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
                 URL url = new URL(GITHUB_LATEST_RELEASE_URL);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(5000);
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(4000);
                 conn.setRequestProperty("User-Agent", "Apka-Instruktor-Android-Updater/1.0");
 
                 if (conn.getResponseCode() != 200) {
                     if (manual) showInfoDialog("Aktualizacje", "Nie udało się sprawdzić aktualizacji (HTTP " + conn.getResponseCode() + ").");
+                    proceed.run();
                     return;
                 }
 
@@ -171,6 +182,7 @@ public class MainActivity extends AppCompatActivity {
                 String tag = root.optString("tag_name", "").replaceFirst("^[vV]", "");
                 if (tag.isEmpty() || compareVersions(tag, BuildConfig.VERSION_NAME) <= 0) {
                     if (manual) showInfoDialog("Aktualizacje", "Masz najnowszą wersję aplikacji (v" + BuildConfig.VERSION_NAME + ").");
+                    proceed.run();
                     return;
                 }
 
@@ -188,6 +200,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 if (apkUrl == null || apkUrl.isEmpty()) {
                     if (manual) showInfoDialog("Aktualizacje", "Masz najnowszą wersję aplikacji (v" + BuildConfig.VERSION_NAME + ").");
+                    proceed.run();
                     return;
                 }
 
@@ -201,12 +214,15 @@ public class MainActivity extends AppCompatActivity {
                             .setPositiveButton("Pobierz aktualizację", (d, w) -> {
                                 Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(finalApkUrl));
                                 startActivity(intent);
+                                proceed.run();
                             })
-                            .setNegativeButton("Później", null)
+                            .setNegativeButton("Później", (d, w) -> proceed.run())
+                            .setOnCancelListener(d -> proceed.run())
                             .show();
                 });
             } catch (Exception ex) {
                 if (manual) showInfoDialog("Aktualizacje", "Brak połączenia z serwerem aktualizacji.");
+                proceed.run();
             } finally {
                 if (conn != null) conn.disconnect();
             }

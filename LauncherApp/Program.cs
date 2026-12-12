@@ -38,6 +38,11 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
+        if (RunStartupUpdateCheck())
+        {
+            return;
+        }
+
         int port = FindAvailablePort(3847);
         string baseUrl = $"http://127.0.0.1:{port}/";
 
@@ -54,9 +59,103 @@ internal static class Program
             cts.Cancel();
             try { listener.Stop(); } catch { }
         };
-        form.Load += (_, _) => _ = Task.Run(() => CheckForUpdatesAsync(form, manual: false));
 
         Application.Run(form);
+    }
+
+    private static bool RunStartupUpdateCheck()
+    {
+        bool updating = false;
+        using var splash = new Form
+        {
+            Text = "Apka-Instruktor",
+            Width = 380,
+            Height = 125,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            ControlBox = false,
+            StartPosition = FormStartPosition.CenterScreen,
+            BackColor = Color.FromArgb(12, 19, 34),
+            ForeColor = Color.FromArgb(248, 250, 252),
+            Icon = LoadAppIcon()
+        };
+        var lbl = new Label
+        {
+            Text = $"Sprawdzanie aktualizacji (v{CurrentVersion})...",
+            Left = 20,
+            Top = 18,
+            Width = 325,
+            Height = 22
+        };
+        var bar = new ProgressBar
+        {
+            Left = 20,
+            Top = 48,
+            Width = 325,
+            Height = 20,
+            Style = ProgressBarStyle.Marquee
+        };
+        splash.Controls.Add(lbl);
+        splash.Controls.Add(bar);
+
+        splash.Shown += async (_, _) =>
+        {
+            try
+            {
+                using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Apka-Instruktor-Updater/1.0");
+                string json = await client.GetStringAsync(GithubLatestReleaseUrl);
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                if (root.TryGetProperty("tag_name", out var tagEl))
+                {
+                    string tag = (tagEl.GetString() ?? "").TrimStart('v', 'V');
+                    if (Version.TryParse(tag, out var remoteVersion) && remoteVersion > CurrentVersion)
+                    {
+                        string? downloadUrl = null;
+                        if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var asset in assetsEl.EnumerateArray())
+                            {
+                                string name = asset.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
+                                if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                                    asset.TryGetProperty("browser_download_url", out var u))
+                                {
+                                    downloadUrl = u.GetString();
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(downloadUrl))
+                        {
+                            var answer = MessageBox.Show(
+                                splash,
+                                $"Dostępna jest nowa wersja aplikacji (v{remoteVersion}).\nCzy chcesz pobrać i zainstalować aktualizację teraz?",
+                                "Aktualizacja Apka-Instruktor",
+                                MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Information);
+                            if (answer == DialogResult.Yes)
+                            {
+                                updating = true;
+                                await DownloadAndApplyUpdateAsync(splash, downloadUrl, remoteVersion);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Offline or timeout — proceed straight to app launch
+            }
+            if (!splash.IsDisposed) splash.Close();
+        };
+
+        Application.Run(splash);
+        return updating;
     }
 
     private static async Task CheckForUpdatesAsync(Form form, bool manual = false)
