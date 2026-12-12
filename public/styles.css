@@ -1915,6 +1915,8 @@ input:focus, select:focus {
 }
 
 .admin-hub-card {
+  color: var(--text);
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
   display: flex;
