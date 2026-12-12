@@ -18,7 +18,10 @@ const state = {
     pool: [],
     index: 0,
     selected: new Set(),
-    checked: false
+    checked: false,
+    excludeAnswered: false,
+    shuffled: false,
+    resetConfirmOpen: false
   },
   exam: {
     active: false,
@@ -781,7 +784,7 @@ function toggleFavorite(qId) {
   return idx < 0;
 }
 
-function startStudy(filter, category = null, startQuestionId = null, shuffled = false) {
+function buildStudyPool(filter, category = null, excludeAnswered = false) {
   let pool = state.questions;
   if (filter === 'UNSEEN') {
     pool = state.questions.filter(q => !state.progress.answered[q.id]);
@@ -796,12 +799,25 @@ function startStudy(filter, category = null, startQuestionId = null, shuffled = 
     pool = state.questions.filter(q => (q.category || 'Inne') === category);
   }
 
+  if (excludeAnswered && filter !== 'MISTAKES') {
+    pool = pool.filter(q => !state.progress.answered[q.id]);
+  }
+  return pool;
+}
+
+function startStudy(filter, category = null, startQuestionId = null, shuffled = false) {
+  const excludeAnswered = filter === 'UNSEEN' ? true : state.study.excludeAnswered;
+  let pool = buildStudyPool(filter, category, excludeAnswered);
+
   if (shuffled) {
     pool = shuffle(pool);
   }
 
   state.study.filter = filter;
   state.study.category = category;
+  state.study.excludeAnswered = excludeAnswered;
+  state.study.shuffled = shuffled;
+  state.study.resetConfirmOpen = false;
   state.study.pool = pool;
   let idx = 0;
   if (startQuestionId != null) {
@@ -815,31 +831,85 @@ function startStudy(filter, category = null, startQuestionId = null, shuffled = 
 }
 
 function startRandomStudy(category = 'ALL', subFilter = 'ALL') {
-  let pool = state.questions;
-  if (category && category !== 'ALL') {
-    pool = pool.filter(q => (q.category || 'Inne') === category);
-  }
-  if (subFilter === 'UNSEEN') {
-    pool = pool.filter(q => !state.progress.answered[q.id]);
-  } else if (subFilter === 'MISTAKES') {
-    pool = pool.filter(q => state.progress.answered[q.id] && !state.progress.answered[q.id].correct);
-  } else if (subFilter === 'WITH_IMAGES') {
-    pool = pool.filter(q => Boolean(q.imageFile));
-  }
+  const filter = category && category !== 'ALL' ? 'CATEGORY' : subFilter;
+  const cat = category && category !== 'ALL' ? category : null;
+  const excludeAnswered = subFilter === 'UNSEEN' ? true : state.study.excludeAnswered;
+  const pool = shuffle(buildStudyPool(filter, cat, excludeAnswered));
 
-  state.study.filter = category && category !== 'ALL' ? 'CATEGORY' : subFilter;
-  state.study.category = category && category !== 'ALL' ? category : null;
-  state.study.pool = shuffle(pool);
+  state.study.filter = filter;
+  state.study.category = cat;
+  state.study.excludeAnswered = excludeAnswered;
+  state.study.shuffled = true;
+  state.study.resetConfirmOpen = false;
+  state.study.pool = pool;
   state.study.index = 0;
   state.study.selected = new Set();
   state.study.checked = false;
   setView('study');
 }
 
+function toggleStudyExcludeAnswered() {
+  state.study.excludeAnswered = !state.study.excludeAnswered;
+  if (!state.study.excludeAnswered && state.study.filter === 'UNSEEN') {
+    state.study.filter = 'ALL';
+  }
+  const currentQ = state.study.pool[state.study.index];
+  let pool = buildStudyPool(state.study.filter, state.study.category, state.study.excludeAnswered);
+  if (state.study.shuffled) {
+    pool = shuffle(pool);
+  }
+  state.study.pool = pool;
+  let nextIdx = 0;
+  if (currentQ) {
+    const found = pool.findIndex(q => q.id === currentQ.id);
+    if (found >= 0) nextIdx = found;
+  }
+  state.study.index = nextIdx;
+  state.study.selected = new Set();
+  state.study.checked = false;
+  state.study.resetConfirmOpen = false;
+  render();
+}
+
+function resetStudyProgress() {
+  if (state.study.filter === 'CATEGORY' && state.study.category) {
+    for (const q of state.questions) {
+      if ((q.category || 'Inne') === state.study.category) {
+        delete state.progress.answered[q.id];
+      }
+    }
+  } else {
+    state.progress.answered = {};
+  }
+
+  let pool = buildStudyPool(state.study.filter, state.study.category, state.study.excludeAnswered);
+  if (state.study.shuffled) {
+    pool = shuffle(pool);
+  }
+  state.study.pool = pool;
+  state.study.index = 0;
+  state.study.selected = new Set();
+  state.study.checked = false;
+  state.study.resetConfirmOpen = false;
+  state.progress.lastQuestionId = pool[0] ? pool[0].id : 1;
+  saveProgress();
+  render();
+}
+
 function pickRandomInStudy() {
+  if (state.study.excludeAnswered && state.study.checked) {
+    state.study.pool = buildStudyPool(state.study.filter, state.study.category, true);
+    state.study.index = 0;
+  }
   const len = state.study.pool.length;
-  if (len === 0) return;
+  if (len === 0) {
+    state.study.selected = new Set();
+    state.study.checked = false;
+    render();
+    return;
+  }
   if (len === 1) {
+    state.study.index = 0;
     state.study.selected = new Set();
     state.study.checked = false;
     render();
@@ -883,6 +953,32 @@ function checkStudyAnswer() {
 }
 
 function moveStudy(delta) {
+  if (state.study.excludeAnswered && state.study.checked) {
+    const updatedPool = buildStudyPool(state.study.filter, state.study.category, true);
+    state.study.pool = state.study.shuffled ? shuffle(updatedPool) : updatedPool;
+    const len = state.study.pool.length;
+    if (len === 0) {
+      state.study.index = 0;
+      state.study.selected = new Set();
+      state.study.checked = false;
+      render();
+      return;
+    }
+    const nextIdx = delta > 0
+      ? Math.min(state.study.index, len - 1)
+      : Math.max(0, state.study.index - 1);
+    state.study.index = nextIdx;
+    state.study.selected = new Set();
+    state.study.checked = false;
+    const q = state.study.pool[nextIdx];
+    if (q) {
+      state.progress.lastQuestionId = q.id;
+      saveProgress();
+    }
+    render();
+    return;
+  }
+
   const next = state.study.index + delta;
   if (next < 0 || next >= state.study.pool.length) return;
   state.study.index = next;
@@ -1262,13 +1358,26 @@ function renderHome() {
 function renderStudy() {
   const pool = state.study.pool;
   if (pool.length === 0) {
+    const isUnseenEmpty = state.study.excludeAnswered;
     mainEl.innerHTML = `
       <div class="card" style="text-align:center; padding:48px 24px">
-        <h3>Brak pytań spełniających wybrany filtr</h3>
-        <p class="muted-text" style="margin-bottom:18px">Wszystkie pytania w tej kategorii zostały już opanowane lub filtr jest pusty.</p>
-        <button class="btn btn-primary" id="btnBackHome">Wróć do menu głównego</button>
+        <h3>${isUnseenEmpty ? '✓ Wszystkie pytania w tej puli rozwiązane!' : 'Brak pytań spełniających wybrany filtr'}</h3>
+        <p class="muted-text" style="margin-bottom:18px">
+          ${isUnseenEmpty
+            ? 'Odpowiedziałeś już na wszystkie pytania z wybranego zakresu. Możesz zresetować postęp lub pokazać też rozwiązane pytania.'
+            : 'Wszystkie pytania w tej kategorii zostały już opanowane lub filtr jest pusty.'}
+        </p>
+        <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap">
+          ${isUnseenEmpty ? `<button class="btn btn-primary" id="btnEmptyReset">↺ Resetuj postęp i zacznij od nowa</button>` : ''}
+          ${isUnseenEmpty ? `<button class="btn btn-secondary" id="btnEmptyShowAll">Pokaż też rozwiązane</button>` : ''}
+          <button class="btn ${isUnseenEmpty ? 'btn-secondary' : 'btn-primary'}" id="btnBackHome">Wróć do menu głównego</button>
+        </div>
       </div>
     `;
+    const btnEmptyReset = document.getElementById('btnEmptyReset');
+    if (btnEmptyReset) btnEmptyReset.addEventListener('click', resetStudyProgress);
+    const btnEmptyShowAll = document.getElementById('btnEmptyShowAll');
+    if (btnEmptyShowAll) btnEmptyShowAll.addEventListener('click', toggleStudyExcludeAnswered);
     document.getElementById('btnBackHome').addEventListener('click', () => setView('home'));
     return;
   }
@@ -1281,23 +1390,40 @@ function renderStudy() {
     ? state.study.category
     : ({ ALL: 'Wszystkie pytania', UNSEEN: 'Nierozwiązane', MISTAKES: 'Błędne do poprawy', WITH_IMAGES: 'Z ilustracją / znakiem', FAVORITES: 'Ulubione' }[state.study.filter] || 'Nauka');
   const favActive = isFavorite(q.id);
+  const isAlreadyAnswered = Boolean(state.progress.answered[q.id]);
 
   mainEl.innerHTML = `
     <div class="study-toolbar">
       <div class="toolbar-group">
         ${state.study.filter !== 'ALL' ? `<span class="badge badge-primary">${escapeHtml(filterLabel)}</span>` : ''}
         <span class="badge">Pyt. ${state.study.index + 1} / ${pool.length}</span>
-        <span class="badge">Nr ${q.id}</span>
+        <span class="badge">Nr ${q.id}${isAlreadyAnswered ? ' ✓' : ''}</span>
         <button class="fav-btn ${favActive ? 'active' : ''}" id="btnStudyFav" title="Dodaj lub usuń z ulubionych">${favActive ? '★ Ulubione' : '☆ Zapisz'}</button>
       </div>
-      <div class="toolbar-group">
+      <div class="toolbar-group toolbar-group-actions">
+        <button type="button" class="unseen-toggle-btn ${state.study.excludeAnswered ? 'active' : ''}" id="btnStudyToggleUnseen" title="Wyklucz pytania, na które już odpowiedziałeś">
+          <span class="unseen-toggle-dot"></span>
+          <span>Tylko nierozwiązane</span>
+          <span class="unseen-toggle-state">${state.study.excludeAnswered ? 'WŁ' : 'WYŁ'}</span>
+        </button>
         <form class="jump-form" id="jumpForm">
           <input type="number" id="jumpInput" min="1" max="${state.questions.length}" placeholder="Nr (1–${state.questions.length})" style="width:110px" />
           <button type="submit" class="btn btn-secondary btn-sm"># Skocz</button>
         </form>
         <button class="btn btn-primary btn-sm" id="btnStudyRandom" title="Wylosuj inne pytanie z bieżącej puli">🔀 Losuj</button>
+        <button class="btn btn-danger-outline btn-sm" id="btnStudyReset" title="Zresetuj postęp nauki w bieżącej puli">↺ Reset</button>
       </div>
     </div>
+
+    ${state.study.resetConfirmOpen ? `
+      <div class="reset-confirm-bar" id="studyResetConfirm">
+        <span>Zresetować zapisane odpowiedzi ${state.study.filter === 'CATEGORY' && state.study.category ? `w dziale „${escapeHtml(state.study.category)}”` : 'w nauce'} i wrócić do pytania 1?</span>
+        <div class="reset-confirm-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnCancelStudyReset">Anuluj</button>
+          <button type="button" class="btn btn-danger btn-sm" id="btnConfirmStudyReset">Tak, resetuj</button>
+        </div>
+      </div>
+    ` : ''}
 
     <div class="progress-bar progress-bar-sm session-progress">
       <div class="progress-fill" style="width:${sessionPct}%"></div>
@@ -1407,6 +1533,22 @@ function renderStudy() {
     e.currentTarget.textContent = nowFav ? '★ Ulubione' : '☆ Zapisz';
   });
   document.getElementById('btnStudyRandom').addEventListener('click', pickRandomInStudy);
+  document.getElementById('btnStudyToggleUnseen').addEventListener('click', toggleStudyExcludeAnswered);
+  document.getElementById('btnStudyReset').addEventListener('click', () => {
+    state.study.resetConfirmOpen = !state.study.resetConfirmOpen;
+    render();
+  });
+  const btnCancelStudyReset = document.getElementById('btnCancelStudyReset');
+  if (btnCancelStudyReset) {
+    btnCancelStudyReset.addEventListener('click', () => {
+      state.study.resetConfirmOpen = false;
+      render();
+    });
+  }
+  const btnConfirmStudyReset = document.getElementById('btnConfirmStudyReset');
+  if (btnConfirmStudyReset) {
+    btnConfirmStudyReset.addEventListener('click', resetStudyProgress);
+  }
   if (q.imageFile) {
     document.getElementById('studyImgBox').addEventListener('click', () => openImageModal(q.imageFile, q.id));
   }

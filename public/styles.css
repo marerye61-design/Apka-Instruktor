@@ -1809,3 +1809,89 @@ input:focus, select:focus {
   color: var(--text);
   font-size: calc(13px * var(--font-scale));
 }
+
+/* Study Unseen Toggle & Reset */
+.unseen-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.unseen-toggle-btn:hover {
+  border-color: var(--primary);
+}
+
+.unseen-toggle-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.unseen-toggle-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.unseen-toggle-btn.active .unseen-toggle-dot {
+  background: #fff;
+}
+
+.unseen-toggle-state {
+  font-size: 11px;
+  opacity: 0.85;
+  margin-left: 2px;
+}
+
+.btn-danger-outline {
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  color: var(--danger);
+}
+
+.btn-danger-outline:hover {
+  border-color: var(--danger);
+}
+
+.reset-confirm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--danger);
+  font-size: calc(13px * var(--font-scale));
+}
+
+.reset-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .toolbar-group-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .unseen-toggle-btn {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
