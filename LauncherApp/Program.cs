@@ -283,6 +283,20 @@ del /q ""%~f0"" >NUL 2>&1
             _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
             _webView.CoreWebView2.Settings.IsBuiltInErrorPageEnabled = true;
+            _webView.CoreWebView2.NewWindowRequested += (_, args) =>
+            {
+                if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
+                    (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+                    !uri.IsLoopback)
+                {
+                    args.Handled = true;
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                    }
+                    catch { }
+                }
+            };
             _webView.CoreWebView2.WebMessageReceived += (_, args) =>
             {
                 if (args.TryGetWebMessageAsString() == "check-update")

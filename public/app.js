@@ -2156,11 +2156,15 @@ async function loadLawsData() {
 function parseLegalReference(basis) {
   const text = String(basis || '');
   const low = text.toLowerCase();
-  let actKey = 'PoRD';
-  if (low.includes('kierujących') || low.includes('uokp')) actKey = 'UoKP';
-  else if (low.includes('szkolen')) actKey = 'Szkolenie';
-  else if (low.includes('egzamin')) actKey = 'Egzaminowanie';
+  let actKey = null;
+  if (low.includes('warunk') && low.includes('techniczn')) actKey = 'WarunkiTechniczne';
+  else if (low.includes('wzorów dokumentów')) actKey = 'WzoryDokumentow';
+  else if (low.includes('ubezpiecz') || low.includes('kodeks cywiln') || low.includes('kodeksu cywiln')) actKey = 'Ubezpieczenia';
   else if (low.includes('znaków') || low.includes('znaki') || low.includes('2310') || low.includes('2311')) actKey = 'Znaki';
+  else if (low.includes('kierujących') || low.includes('uokp')) actKey = 'UoKP';
+  else if (low.includes('egzamin') && (low.includes('rozp') || low.includes('§') || low.includes('załącznik'))) actKey = 'Egzaminowanie';
+  else if (low.includes('szkolen') && (low.includes('rozp') || low.includes('§') || low.includes('załącznik'))) actKey = 'Szkolenie';
+  else if (low.includes('pord') || low.includes('ruchu drogowym')) actKey = 'PoRD';
 
   const artMatch = text.match(/Art\.\s*(\d+[a-z]*)/i);
   const parMatch = text.match(/§\s*(\d+[a-z]*)/i);
@@ -2174,6 +2178,12 @@ function parseLegalReference(basis) {
     pkt: pktMatch ? pktMatch[1] : null
   };
 }
+
+const UNINDEXED_ACT_LABELS = {
+  WarunkiTechniczne: 'Rozporządzenie ws. warunków technicznych pojazdów oraz zakresu ich niezbędnego wyposażenia (Dz.U. 2024 poz. 502)',
+  WzoryDokumentow: 'Rozporządzenie ws. wzorów dokumentów stwierdzających uprawnienia do kierowania pojazdami',
+  Ubezpieczenia: 'Ustawa o ubezpieczeniach obowiązkowych, UFG i PBUK / Kodeks cywilny'
+};
 
 async function openLawModal(legalBasis) {
   if (!state.isAdmin) return;
@@ -2203,6 +2213,20 @@ async function openLawModal(legalBasis) {
         Otwórz pełny dokument z rysunkami na Google Drive (konto prywatne <strong>marerye61@gmail.com</strong>), aby zobaczyć grafikę znaku z <strong>${escapeHtml(legalBasis)}</strong>.
       </div>
     `;
+    return;
+  }
+
+  if (!ref.actKey) {
+    subEl.textContent = 'Zagadnienie ogólne / metodyka / technika jazdy';
+    driveLinkEl.classList.add('hidden');
+    bodyEl.innerHTML = `<p class="muted-text">To pytanie odwołuje się do zagadnienia ogólnego („${escapeHtml(legalBasis)}”), a nie do konkretnego artykułu aktu prawnego.</p>`;
+    return;
+  }
+
+  if (UNINDEXED_ACT_LABELS[ref.actKey]) {
+    subEl.textContent = UNINDEXED_ACT_LABELS[ref.actKey];
+    driveLinkEl.classList.add('hidden');
+    bodyEl.innerHTML = `<div class="law-notice">Ten akt prawny (<strong>${escapeHtml(UNINDEXED_ACT_LABELS[ref.actKey])}</strong>) nie jest jeszcze zindeksowany w lokalnej bazie tekstów ustaw i rozporządzeń (<code>laws.json</code>).</div>`;
     return;
   }
 
@@ -2312,6 +2336,9 @@ function renderVideos() {
         <div class="video-embed-frame">
           <iframe src="https://drive.google.com/file/d/${activeVideo.driveId}/preview" allow="autoplay; fullscreen" allowfullscreen></iframe>
         </div>
+        <p class="muted-text" style="font-size:12px; margin:8px 0 0">
+          Jeśli zamiast filmu widzisz logo Google, plik jest prywatny na Dysku Google i wymaga zalogowania — kliknij <strong>Otwórz w Google Drive ↗</strong> powyżej.
+        </p>
       </div>
     ` : ''}
 
