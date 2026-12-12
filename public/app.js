@@ -2159,7 +2159,8 @@ function parseLegalReference(basis) {
   let actKey = null;
   if (low.includes('warunk') && low.includes('techniczn')) actKey = 'WarunkiTechniczne';
   else if (low.includes('wzorów dokumentów')) actKey = 'WzoryDokumentow';
-  else if (low.includes('ubezpiecz') || low.includes('kodeks cywiln') || low.includes('kodeksu cywiln')) actKey = 'Ubezpieczenia';
+  else if (low.includes('kodeks cywiln') || low.includes('kodeksu cywiln')) actKey = 'KodeksCywilny';
+  else if (low.includes('ubezpiecz')) actKey = 'Ubezpieczenia';
   else if (low.includes('znaków') || low.includes('znaki') || low.includes('2310') || low.includes('2311')) actKey = 'Znaki';
   else if (low.includes('kierujących') || low.includes('uokp')) actKey = 'UoKP';
   else if (low.includes('egzamin') && (low.includes('rozp') || low.includes('§') || low.includes('załącznik'))) actKey = 'Egzaminowanie';
@@ -2178,12 +2179,6 @@ function parseLegalReference(basis) {
     pkt: pktMatch ? pktMatch[1] : null
   };
 }
-
-const UNINDEXED_ACT_LABELS = {
-  WarunkiTechniczne: 'Rozporządzenie ws. warunków technicznych pojazdów oraz zakresu ich niezbędnego wyposażenia (Dz.U. 2024 poz. 502)',
-  WzoryDokumentow: 'Rozporządzenie ws. wzorów dokumentów stwierdzających uprawnienia do kierowania pojazdami',
-  Ubezpieczenia: 'Ustawa o ubezpieczeniach obowiązkowych, UFG i PBUK / Kodeks cywilny'
-};
 
 async function openLawModal(legalBasis) {
   if (!state.isAdmin) return;
@@ -2206,6 +2201,7 @@ async function openLawModal(legalBasis) {
   if (ref.actKey === 'Znaki') {
     subEl.textContent = 'Rozporządzenie ws. znaków i sygnałów drogowych (Dz.U. 2019 poz. 2310 / 2311)';
     driveLinkEl.href = znakiDriveUrl;
+    driveLinkEl.textContent = 'Pełny PDF (Drive) ↗';
     driveLinkEl.classList.remove('hidden');
     bodyEl.innerHTML = `
       <div class="law-notice">
@@ -2223,13 +2219,6 @@ async function openLawModal(legalBasis) {
     return;
   }
 
-  if (UNINDEXED_ACT_LABELS[ref.actKey]) {
-    subEl.textContent = UNINDEXED_ACT_LABELS[ref.actKey];
-    driveLinkEl.classList.add('hidden');
-    bodyEl.innerHTML = `<div class="law-notice">Ten akt prawny (<strong>${escapeHtml(UNINDEXED_ACT_LABELS[ref.actKey])}</strong>) nie jest jeszcze zindeksowany w lokalnej bazie tekstów ustaw i rozporządzeń (<code>laws.json</code>).</div>`;
-    return;
-  }
-
   const act = laws && laws[ref.actKey];
   if (!act) {
     subEl.textContent = 'Brak zindeksowanego tekstu dla tego odniesienia';
@@ -2241,6 +2230,7 @@ async function openLawModal(legalBasis) {
   subEl.textContent = act.title;
   if (act.driveUrl) {
     driveLinkEl.href = act.driveUrl;
+    driveLinkEl.textContent = act.driveUrl.includes('sejm.gov.pl') ? 'Pełny PDF (ISAP) ↗' : 'Pełny PDF (Drive) ↗';
     driveLinkEl.classList.remove('hidden');
   } else {
     driveLinkEl.classList.add('hidden');
@@ -2248,7 +2238,7 @@ async function openLawModal(legalBasis) {
 
   const rawSection = ref.secKey ? act.sections[ref.secKey] : null;
   if (!rawSection) {
-    bodyEl.innerHTML = `<p class="muted-text">Nie znaleziono konkretnego artykułu/paragrafu dla „${escapeHtml(legalBasis)}”. Możesz otworzyć pełny PDF na Google Drive przyciskiem powyżej.</p>`;
+    bodyEl.innerHTML = `<p class="muted-text">Nie znaleziono konkretnego artykułu/paragrafu dla „${escapeHtml(legalBasis)}”. Możesz otworzyć pełny PDF przyciskiem powyżej.</p>`;
     return;
   }
 
